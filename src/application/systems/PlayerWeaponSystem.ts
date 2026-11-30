@@ -1,0 +1,131 @@
+import type { EnemyUnit } from '../../domain/entities/EnemyUnit.ts';
+import { HOVER_SHIP_CONFIG, type HoverShip } from '../../domain/entities/HoverShip.ts';
+import type { Projectile } from '../../domain/entities/Projectile.ts';
+import { clamp, copyVec3, createVec3 } from '../../domain/math/Vec3.ts';
+import { computeAimAssistDirection } from '../../domain/physics/CollisionMath.ts';
+import type { EventBus } from '../events/EventBus.ts';
+import type { FixedPool } from '../pools/FixedPool.ts';
+
+const PLAYER_BOLT_EXTRA_SPEED = 540;
+const AIM_ASSIST_COS = 0.962; // ~15.8 deg forward reticle cone
+const AIM_ASSIST_MAX_STEER_RAD = 0.11; // ~6.3 deg magnetic pull
+
+/**
+ * Handles player twin-laser firing and light magnetic reticle aim-assist.
+ */
+export class PlayerWeaponSystem {
+  private readonly scratchDir = createVec3(0, 0, -1);
+
+  public tryFireTwinLasers(
+    ship: HoverShip,
+    enemies: FixedPool<EnemyUnit>,
+    playerBolts: FixedPool<Projectile>,
+    eventBus: EventBus,
+  ): void {
+    if (ship.fireCooldown > 0) return;
+    ship.fireCooldown = HOVER_SHIP_CONFIG.fireInterval;
+
+    const cosYaw = Math.cos(ship.yaw);
+    const sinYaw = Math.sin(ship.yaw);
+    const cosPitch = Math.cos(ship.pitch);
+    const sinPitch = Math.sin(ship.pitch);
+
+    const fwdX = -sinYaw * cosPitch;
+    const fwdY = sinPitch;
+    const fwdZ = -cosYaw * cosPitch;
+
+    const rightX = cosYaw;
+    const rightZ = -sinYaw;
+
+    const boltSpeed = ship.forwardSpeed + PLAYER_BOLT_EXTRA_SPEED;
+    const target = findAimAssistTarget(ship, fwdX, fwdY, fwdZ, enemies);
+
+    this.scratchDir.x = fwdX;
+    this.scratchDir.y = fwdY;
+    this.scratchDir.z = fwdZ;
+
+    if (target !== null) {
+      computeAimAssistDirection(
+        ship.position.x + fwdX * 2,
+        ship.position.y + fwdY * 2,
+        ship.position.z + fwdZ * 2,
+        fwdX,
+        fwdY,
+        fwdZ,
+        target.position.x,
+        target.position.y,
+        target.position.z,
+        target.velocity.x,
+        target.velocity.y,
+        target.velocity.z,
+        boltSpeed,
+        AIM_ASSIST_COS,
+        AIM_ASSIST_MAX_STEER_RAD,
+        this.scratchDir,
+      );
+    }
+
+    const dirX = this.scratchDir.x;
+    const dirY = this.scratchDir.y;
+    const dirZ = this.scratchDir.z;
+    const boltYaw = Math.atan2(-dirX, -dirZ);
+    const boltPitch = Math.asin(clamp(dirY, -1, 1));
+
+    for (let side = -1; side <= 1; side += 2) {
+      const bolt = playerBolts.acquire();
+      if (bolt === null) break;
+
+      const lateral = side * 1.95;
+      bolt.position.x = ship.position.x + rightX * lateral + fwdX * 2.2;
+      bolt.position.y = ship.position.y - 0.35 + fwdY * 2.2;
+      bolt.position.z = ship.position.z + rightZ * lateral + fwdZ * 2.2;
+      copyVec3(bolt.prevPosition, bolt.position);
+
+      bolt.velocity.x = dirX * boltSpeed;
+      bolt.velocity.y = dirY * boltSpeed;
+      bolt.velocity.z = dirZ * boltSpeed;
+      bolt.yaw = boltYaw;
+      bolt.pitch = boltPitch;
+      bolt.radius = 2.45;
+      bolt.damage = 25;
+      bolt.ttl = 1.15;
+    }
+
+    eventBus.emit({ type: 'WeaponFired', isPlayer: true });
+  }
+}
+
+function findAimAssistTarget(
+  ship: HoverShip,
+  fwdX: number,
+  fwdY: number,
+  fwdZ: number,
+  enemies: FixedPool<EnemyUnit>,
+): EnemyUnit | null {
+  let best: EnemyUnit | null = null;
+  let bestScore = -1;
+
+  for (let i = 0; i < enemies.items.length; i++) {
+    const enemy = enemies.items[i];
+    if (!enemy.active) continue;
+
+    const dx = enemy.position.x - ship.position.x;
+    const dy = enemy.position.y - ship.position.y;
+    const dz = enemy.position.z - ship.position.z;
+    const distSq = dx * dx + dy * dy + dz * dz;
+
+    if (distSq < 100 || distSq > 470 * 470) continue;
+
+    const dist = Math.sqrt(distSq);
+    const dot = (dx * fwdX + dy * fwdY + dz * fwdZ) / dist;
+    if (dot < AIM_ASSIST_COS) continue;
+
+    const lockScore = dot - dist * 0.00004;
+    if (lockScore > bestScore) {
+      bestScore = lockScore;
+      best = enemy;
+    }
+  }
+
+  return best;
+}
