@@ -113,7 +113,7 @@ function computeSpirePlacement(
   const worldX = chunkCenterX + (h0 * 2 - 1) * half;
   const worldZ = chunkCenterZ + (h1 * 2 - 1) * half;
 
-  if (isInSpawnCorridor(worldX, worldZ) || terrain.isNearPoi(worldX, worldZ, 24)) {
+  if (isInSpawnClearing(worldX, worldZ) || terrain.isNearPoi(worldX, worldZ, 24)) {
     out.active = false;
     return;
   }
@@ -158,7 +158,7 @@ function computeArchPlacement(
   const worldX = chunkCenterX + (h0 * 2 - 1) * half;
   const worldZ = chunkCenterZ + (h1 * 2 - 1) * half;
 
-  if (isInSpawnCorridor(worldX, worldZ) || terrain.isNearPoi(worldX, worldZ, 35)) {
+  if (isInSpawnClearing(worldX, worldZ) || terrain.isNearPoi(worldX, worldZ, 35)) {
     out.active = false;
     return;
   }
@@ -170,15 +170,15 @@ function computeArchPlacement(
   out.worldX = worldX;
   out.worldY = groundY - 2.5;
   out.worldZ = worldZ;
-  out.yaw = (h2 - 0.5) * 1.1; // Mostly facing across flight direction for thrilling fly-throughs
+  out.yaw = h2 * Math.PI * 2; // Varied 360-degree orientations across the open desert
   out.scaleX = scale;
   out.scaleY = scale;
   out.scaleZ = scale;
   out.collisionRadius = 0; // Arches are open-span landmarks
 }
 
-function isInSpawnCorridor(worldX: number, worldZ: number): boolean {
-  return Math.abs(worldX) < 55 && worldZ > -260 && worldZ < 80;
+function isInSpawnClearing(worldX: number, worldZ: number): boolean {
+  return worldX * worldX + worldZ * worldZ < 95 * 95;
 }
 
 function hashUnit(ix: number, iz: number, salt: number): number {

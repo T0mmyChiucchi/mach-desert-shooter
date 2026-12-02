@@ -7,6 +7,8 @@ export type InputMode = (typeof InputMode)[keyof typeof InputMode];
 export interface InputSnapshot {
   moveX: number;
   moveY: number;
+  strafeX: number;
+  brake: boolean;
   primaryAction: boolean;
   secondaryAction: boolean;
   interact: boolean;
@@ -17,6 +19,8 @@ export function createInputSnapshot(): InputSnapshot {
   return {
     moveX: 0,
     moveY: 0,
+    strafeX: 0,
+    brake: false,
     primaryAction: false,
     secondaryAction: false,
     interact: false,

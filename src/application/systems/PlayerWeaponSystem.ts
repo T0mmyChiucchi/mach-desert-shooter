@@ -6,12 +6,13 @@ import { computeAimAssistDirection } from '../../domain/physics/CollisionMath.ts
 import type { EventBus } from '../events/EventBus.ts';
 import type { FixedPool } from '../pools/FixedPool.ts';
 
-const PLAYER_BOLT_EXTRA_SPEED = 540;
+const PLAYER_BOLT_MUZZLE_SPEED = 580;
 const AIM_ASSIST_COS = 0.962; // ~15.8 deg forward reticle cone
 const AIM_ASSIST_MAX_STEER_RAD = 0.11; // ~6.3 deg magnetic pull
 
 /**
- * Handles player twin-laser firing and light magnetic reticle aim-assist.
+ * Handles player twin-laser firing along the ship's true 3D forward aim vector
+ * with full ship velocity inheritance and light magnetic reticle aim-assist.
  */
 export class PlayerWeaponSystem {
   private readonly scratchDir = createVec3(0, 0, -1);
@@ -29,15 +30,22 @@ export class PlayerWeaponSystem {
     const sinYaw = Math.sin(ship.yaw);
     const cosPitch = Math.cos(ship.pitch);
     const sinPitch = Math.sin(ship.pitch);
+    const cosRoll = Math.cos(ship.roll);
+    const sinRoll = Math.sin(ship.roll);
 
+    // Exact 'YXZ' 3D ship basis vectors
     const fwdX = -sinYaw * cosPitch;
     const fwdY = sinPitch;
     const fwdZ = -cosYaw * cosPitch;
 
-    const rightX = cosYaw;
-    const rightZ = -sinYaw;
+    const rightX = cosYaw * cosRoll + sinYaw * sinPitch * sinRoll;
+    const rightY = cosPitch * sinRoll;
+    const rightZ = -sinYaw * cosRoll + cosYaw * sinPitch * sinRoll;
 
-    const boltSpeed = ship.forwardSpeed + PLAYER_BOLT_EXTRA_SPEED;
+    const upX = -cosYaw * sinRoll + sinYaw * sinPitch * cosRoll;
+    const upY = cosPitch * cosRoll;
+    const upZ = sinYaw * sinRoll + cosYaw * sinPitch * cosRoll;
+
     const target = findAimAssistTarget(ship, fwdX, fwdY, fwdZ, enemies);
 
     this.scratchDir.x = fwdX;
@@ -55,10 +63,10 @@ export class PlayerWeaponSystem {
         target.position.x,
         target.position.y,
         target.position.z,
-        target.velocity.x,
-        target.velocity.y,
-        target.velocity.z,
-        boltSpeed,
+        target.velocity.x - ship.velocity.x,
+        target.velocity.y - ship.velocity.y,
+        target.velocity.z - ship.velocity.z,
+        PLAYER_BOLT_MUZZLE_SPEED,
         AIM_ASSIST_COS,
         AIM_ASSIST_MAX_STEER_RAD,
         this.scratchDir,
@@ -68,22 +76,28 @@ export class PlayerWeaponSystem {
     const dirX = this.scratchDir.x;
     const dirY = this.scratchDir.y;
     const dirZ = this.scratchDir.z;
-    const boltYaw = Math.atan2(-dirX, -dirZ);
-    const boltPitch = Math.asin(clamp(dirY, -1, 1));
+
+    const boltVx = ship.velocity.x + dirX * PLAYER_BOLT_MUZZLE_SPEED;
+    const boltVy = ship.velocity.y + dirY * PLAYER_BOLT_MUZZLE_SPEED;
+    const boltVz = ship.velocity.z + dirZ * PLAYER_BOLT_MUZZLE_SPEED;
+    const boltSpeed = Math.hypot(boltVx, boltVy, boltVz);
+    const boltYaw = Math.atan2(-boltVx, -boltVz);
+    const boltPitch =
+      boltSpeed > 1e-4 ? Math.asin(clamp(boltVy / boltSpeed, -1, 1)) : 0;
 
     for (let side = -1; side <= 1; side += 2) {
       const bolt = playerBolts.acquire();
       if (bolt === null) break;
 
       const lateral = side * 1.95;
-      bolt.position.x = ship.position.x + rightX * lateral + fwdX * 2.2;
-      bolt.position.y = ship.position.y - 0.35 + fwdY * 2.2;
-      bolt.position.z = ship.position.z + rightZ * lateral + fwdZ * 2.2;
+      bolt.position.x = ship.position.x + rightX * lateral - upX * 0.15 + fwdX * 2.2;
+      bolt.position.y = ship.position.y + rightY * lateral - upY * 0.15 + fwdY * 2.2;
+      bolt.position.z = ship.position.z + rightZ * lateral - upZ * 0.15 + fwdZ * 2.2;
       copyVec3(bolt.prevPosition, bolt.position);
 
-      bolt.velocity.x = dirX * boltSpeed;
-      bolt.velocity.y = dirY * boltSpeed;
-      bolt.velocity.z = dirZ * boltSpeed;
+      bolt.velocity.x = boltVx;
+      bolt.velocity.y = boltVy;
+      bolt.velocity.z = boltVz;
       bolt.yaw = boltYaw;
       bolt.pitch = boltPitch;
       bolt.radius = 2.45;

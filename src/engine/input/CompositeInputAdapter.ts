@@ -6,8 +6,8 @@ import {
 } from '../../domain/ports/IInputPort.ts';
 
 /**
- * Combines keyboard, play-surface mouse, and virtual touch inputs into
- * the mode-aware neutral IInputPort contract.
+ * Combines keyboard, non-locking smooth mouse nudge, play-surface mouse clicks,
+ * and multi-touch virtual controls into the mode-aware neutral IInputPort contract.
  */
 export class CompositeInputAdapter implements IInputPort {
   private readonly playSurface: HTMLElement;
@@ -18,13 +18,20 @@ export class CompositeInputAdapter implements IInputPort {
   private touchMoveY = 0;
   private touchPrimary = false;
   private touchSecondary = false;
+  private touchBrake = false;
   private pendingPausePress = false;
   private inputMode: InputMode;
+
+  private lastMouseX = 0;
+  private hasLastMouseX = false;
+  private mouseSteerNudge = 0;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
   private readonly onMouseDownBound: (e: MouseEvent) => void;
   private readonly onMouseUpBound: (e: MouseEvent) => void;
+  private readonly onPointerMoveBound: (e: PointerEvent) => void;
+  private readonly onPointerEnterBound: (e: PointerEvent) => void;
   private readonly onContextMenuBound: (e: MouseEvent) => void;
   private readonly onPointerDownGlobalBound: (e: PointerEvent) => void;
   private readonly onBlurBound: () => void;
@@ -40,6 +47,13 @@ export class CompositeInputAdapter implements IInputPort {
     this.onKeyUpBound = (e) => this.handleKeyUp(e);
     this.onMouseDownBound = (e) => this.handleMouseDown(e);
     this.onMouseUpBound = (e) => this.handleMouseUp(e);
+    this.onPointerMoveBound = (e) => this.handlePointerMove(e);
+    this.onPointerEnterBound = (e) => {
+      if (e.pointerType === 'mouse') {
+        this.lastMouseX = e.clientX;
+        this.hasLastMouseX = true;
+      }
+    };
     this.onContextMenuBound = (e) => e.preventDefault();
     this.onPointerDownGlobalBound = (e) => {
       if (e.pointerType === 'touch') {
@@ -57,6 +71,8 @@ export class CompositeInputAdapter implements IInputPort {
     window.addEventListener('blur', this.onBlurBound);
 
     this.playSurface.addEventListener('mousedown', this.onMouseDownBound);
+    this.playSurface.addEventListener('pointermove', this.onPointerMoveBound, { passive: true });
+    this.playSurface.addEventListener('pointerenter', this.onPointerEnterBound, { passive: true });
     this.playSurface.addEventListener('contextmenu', this.onContextMenuBound);
   }
 
@@ -80,6 +96,11 @@ export class CompositeInputAdapter implements IInputPort {
     this.touchSecondary = pressed;
   }
 
+  public setTouchBrake(pressed: boolean): void {
+    this.inputMode = InputMode.Touch;
+    this.touchBrake = pressed;
+  }
+
   public triggerPause(): void {
     this.pendingPausePress = true;
   }
@@ -94,11 +115,24 @@ export class CompositeInputAdapter implements IInputPort {
     const down =
       this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown') ? 1 : 0;
 
+    const strafeLeft = this.heldKeys.has('KeyQ') ? 1 : 0;
+    const strafeRight = this.heldKeys.has('KeyE') ? 1 : 0;
+
     const keyMoveX = right - left;
     const keyMoveY = up - down;
 
-    out.moveX = clamp(keyMoveX + this.touchMoveX, -1, 1);
+    const nudge = keyMoveX === 0 && this.inputMode === InputMode.Desktop
+      ? this.mouseSteerNudge
+      : 0;
+    this.mouseSteerNudge *= 0.72;
+    if (Math.abs(this.mouseSteerNudge) < 0.01) {
+      this.mouseSteerNudge = 0;
+    }
+
+    out.moveX = clamp(keyMoveX + this.touchMoveX + nudge, -1, 1);
     out.moveY = clamp(keyMoveY + this.touchMoveY, -1, 1);
+    out.strafeX = clamp(strafeRight - strafeLeft, -1, 1);
+    out.brake = down > 0 || this.touchBrake;
 
     out.primaryAction =
       this.heldKeys.has('Space') || this.mousePrimary || this.touchPrimary;
@@ -107,7 +141,7 @@ export class CompositeInputAdapter implements IInputPort {
       this.heldKeys.has('ShiftRight') ||
       this.mouseSecondary ||
       this.touchSecondary;
-    out.interact = this.heldKeys.has('KeyE');
+    out.interact = this.heldKeys.has('KeyF');
     out.pausePressed = this.pendingPausePress;
     this.pendingPausePress = false;
   }
@@ -120,6 +154,8 @@ export class CompositeInputAdapter implements IInputPort {
     window.removeEventListener('blur', this.onBlurBound);
 
     this.playSurface.removeEventListener('mousedown', this.onMouseDownBound);
+    this.playSurface.removeEventListener('pointermove', this.onPointerMoveBound);
+    this.playSurface.removeEventListener('pointerenter', this.onPointerEnterBound);
     this.playSurface.removeEventListener('contextmenu', this.onContextMenuBound);
   }
 
@@ -163,6 +199,20 @@ export class CompositeInputAdapter implements IInputPort {
     }
   }
 
+  private handlePointerMove(e: PointerEvent): void {
+    if (e.pointerType !== 'mouse') return;
+    if (!this.hasLastMouseX) {
+      this.lastMouseX = e.clientX;
+      this.hasLastMouseX = true;
+      return;
+    }
+    const dx = clamp(e.clientX - this.lastMouseX, -36, 36);
+    this.lastMouseX = e.clientX;
+    if (Math.abs(dx) > 1.2) {
+      this.mouseSteerNudge = clamp(this.mouseSteerNudge + dx * 0.014, -0.75, 0.75);
+    }
+  }
+
   private clearAllHeld(): void {
     this.heldKeys.clear();
     this.mousePrimary = false;
@@ -171,5 +221,8 @@ export class CompositeInputAdapter implements IInputPort {
     this.touchMoveY = 0;
     this.touchPrimary = false;
     this.touchSecondary = false;
+    this.touchBrake = false;
+    this.mouseSteerNudge = 0;
+    this.hasLastMouseX = false;
   }
 }

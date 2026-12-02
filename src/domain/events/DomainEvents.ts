@@ -7,6 +7,11 @@ export type DomainEvent =
       readonly mach: number;
     }
   | {
+      readonly type: 'DriftBurnout';
+      readonly speed: number;
+      readonly slipAngleRad: number;
+    }
+  | {
       readonly type: 'FloatingOriginShifted';
       readonly dx: number;
       readonly dz: number;

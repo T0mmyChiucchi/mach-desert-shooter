@@ -2,17 +2,22 @@ import { createVec3, setVec3, type MutableVec3 } from '../math/Vec3.ts';
 import { Faction } from './Faction.ts';
 
 export const HOVER_SHIP_CONFIG = {
-  cruiseSpeed: 120,
-  minTrimSpeed: 75,
-  maxTrimSpeed: 175,
+  cruiseSpeed: 185,
+  reverseMaxSpeed: 38,
+  strafeMaxSpeed: 52,
   machBoostMaxSpeed: 415,
   mach1Speed: 343,
   machResetSpeed: 324,
-  baseHoverHeight: 4.2,
-  boostHoverHeight: 5.2,
-  minClearance: 1.4,
-  hoverSpringK: 48,
-  hoverDampingC: 11.5,
+  burnoutMinSpeed: 90,
+  burnoutMinSlipRad: (28 * Math.PI) / 180,
+  burnoutCooldown: 1.6,
+  driftMinSlipRad: (16 * Math.PI) / 180,
+  baseHoverHeight: 4.35,
+  boostHoverHeight: 5.15,
+  minClearance: 1.15,
+  hoverSpringK: 52,
+  hoverDampingC: 12.2,
+  gravity: 38,
   boostHeatRate: 0.25,
   boostCoolRate: 0.32,
   boostRecoverThreshold: 0.32,
@@ -33,6 +38,15 @@ export interface HoverShip {
   pitch: number;
   roll: number;
   forwardSpeed: number;
+  readonly headingYaw: number;
+  readonly speed: number;
+  readonly slipAngleRad: number;
+  readonly lateralSpeed: number;
+  readonly isDrifting: boolean;
+  readonly isBurnout: boolean;
+  readonly isAirborne: boolean;
+  readonly bankRoll: number;
+  readonly pitchAngle: number;
   shield: number;
   maxShield: number;
   shieldRegenTimer: number;
@@ -45,18 +59,49 @@ export interface HoverShip {
   spireGrazeCooldown: number;
 }
 
-export function createHoverShip(groundY: number): HoverShip {
-  const startY = groundY + HOVER_SHIP_CONFIG.baseHoverHeight;
+export interface MutableHoverShip extends HoverShip {
+  headingYaw: number;
+  speed: number;
+  slipAngleRad: number;
+  lateralSpeed: number;
+  isDrifting: boolean;
+  isBurnout: boolean;
+  isAirborne: boolean;
+  bankRoll: number;
+  pitchAngle: number;
+  rollVelocity: number;
+  biteTimer: number;
+  burnoutCooldown: number;
+  wasBrakeTurning: boolean;
+}
+
+const INITIAL_HOVER_OFFSET = 3.58;
+
+export function createHoverShip(groundY: number): MutableHoverShip {
+  const startY = groundY + INITIAL_HOVER_OFFSET;
   return {
     id: 'hover-ship-starter',
     faction: Faction.Neutral,
     position: createVec3(0, startY, 0),
     prevPosition: createVec3(0, startY, 0),
-    velocity: createVec3(0, 0, -HOVER_SHIP_CONFIG.cruiseSpeed),
+    velocity: createVec3(0, 0, 0),
     yaw: 0,
     pitch: 0,
     roll: 0,
-    forwardSpeed: HOVER_SHIP_CONFIG.cruiseSpeed,
+    forwardSpeed: 0,
+    headingYaw: 0,
+    speed: 0,
+    slipAngleRad: 0,
+    lateralSpeed: 0,
+    isDrifting: false,
+    isBurnout: false,
+    isAirborne: false,
+    bankRoll: 0,
+    pitchAngle: 0,
+    rollVelocity: 0,
+    biteTimer: 0,
+    burnoutCooldown: 0,
+    wasBrakeTurning: false,
     shield: HOVER_SHIP_CONFIG.maxShield,
     maxShield: HOVER_SHIP_CONFIG.maxShield,
     shieldRegenTimer: 0,
@@ -70,15 +115,28 @@ export function createHoverShip(groundY: number): HoverShip {
   };
 }
 
-export function resetHoverShip(ship: HoverShip, groundY: number): void {
-  const startY = groundY + HOVER_SHIP_CONFIG.baseHoverHeight;
+export function resetHoverShip(ship: MutableHoverShip, groundY: number): void {
+  const startY = groundY + INITIAL_HOVER_OFFSET;
   setVec3(ship.position, 0, startY, 0);
   setVec3(ship.prevPosition, 0, startY, 0);
-  setVec3(ship.velocity, 0, 0, -HOVER_SHIP_CONFIG.cruiseSpeed);
+  setVec3(ship.velocity, 0, 0, 0);
   ship.yaw = 0;
   ship.pitch = 0;
   ship.roll = 0;
-  ship.forwardSpeed = HOVER_SHIP_CONFIG.cruiseSpeed;
+  ship.forwardSpeed = 0;
+  ship.headingYaw = 0;
+  ship.speed = 0;
+  ship.slipAngleRad = 0;
+  ship.lateralSpeed = 0;
+  ship.isDrifting = false;
+  ship.isBurnout = false;
+  ship.isAirborne = false;
+  ship.bankRoll = 0;
+  ship.pitchAngle = 0;
+  ship.rollVelocity = 0;
+  ship.biteTimer = 0;
+  ship.burnoutCooldown = 0;
+  ship.wasBrakeTurning = false;
   ship.shield = ship.maxShield;
   ship.shieldRegenTimer = 0;
   ship.boostHeat = 0;

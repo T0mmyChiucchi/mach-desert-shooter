@@ -18,12 +18,17 @@ export class HudSnapshotTracker {
   private readonly snapshot: HudSnapshot = createHudSnapshot();
   private accumulator = 0;
   private machFlash = 0;
+  private burnoutFlash = 0;
   private damageFlash = 0;
   private dirtyImmediate = true;
 
   constructor(eventBus: EventBus) {
     eventBus.on('MachBarrierBroken', () => {
       this.machFlash = 1;
+      this.dirtyImmediate = true;
+    });
+    eventBus.on('DriftBurnout', () => {
+      this.burnoutFlash = 1;
       this.dirtyImmediate = true;
     });
     eventBus.on('PlayerDamaged', () => {
@@ -37,6 +42,7 @@ export class HudSnapshotTracker {
 
   public reset(): void {
     this.machFlash = 0;
+    this.burnoutFlash = 0;
     this.damageFlash = 0;
     this.accumulator = 0;
     this.dirtyImmediate = true;
@@ -51,6 +57,7 @@ export class HudSnapshotTracker {
     presenter: IHudPresenter,
   ): void {
     this.machFlash = Math.max(0, this.machFlash - dt * 0.9);
+    this.burnoutFlash = Math.max(0, this.burnoutFlash - dt * 0.92);
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.2);
 
     this.accumulator += dt;
@@ -62,11 +69,14 @@ export class HudSnapshotTracker {
     this.dirtyImmediate = false;
 
     const s = this.snapshot;
-    s.speedMps = ship.forwardSpeed;
-    s.machNumber = ship.forwardSpeed / HOVER_SHIP_CONFIG.mach1Speed;
+    s.speedMps = ship.speed;
+    s.machNumber = ship.speed / HOVER_SHIP_CONFIG.mach1Speed;
     s.boostHeat = ship.boostHeat;
     s.boostOverheated = ship.boostOverheated;
     s.isBoosting = ship.isBoosting;
+    s.isDrifting = ship.isDrifting;
+    s.isBurnout = ship.isBurnout;
+    s.isAirborne = ship.isAirborne;
     s.shield = ship.shield;
     s.maxShield = ship.maxShield;
     s.score = player.score;
@@ -76,6 +86,7 @@ export class HudSnapshotTracker {
     s.gameState = stateMachine.getState();
     s.inputMode = inputMode;
     s.machFlash = this.machFlash;
+    s.burnoutFlash = this.burnoutFlash;
     s.damageFlash = this.damageFlash;
 
     presenter.render(s);

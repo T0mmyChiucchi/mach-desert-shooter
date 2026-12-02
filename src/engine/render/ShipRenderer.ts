@@ -15,10 +15,12 @@ export class ShipRenderer {
   private readonly centerPlume: THREE.Mesh;
   private readonly plumeMat: THREE.MeshBasicMaterial;
   private readonly shadowDisc: THREE.Mesh;
+  private readonly shadowMat: THREE.MeshBasicMaterial;
   private readonly machCone: THREE.Mesh;
   private readonly machConeMat: THREE.MeshBasicMaterial;
   private readonly hullMat: THREE.MeshStandardMaterial;
   private machPulse = 0;
+  private burnoutFlare = 0;
 
   constructor(scene: THREE.Scene) {
     this.group.rotation.order = 'YXZ';
@@ -146,6 +148,7 @@ export class ShipRenderer {
       opacity: 0.34,
       depthWrite: false,
     });
+    this.shadowMat = shadowMat;
     this.shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
 
     scene.add(this.group);
@@ -154,6 +157,10 @@ export class ShipRenderer {
 
   public triggerMachPulse(): void {
     this.machPulse = 1;
+  }
+
+  public triggerBurnoutFlare(): void {
+    this.burnoutFlare = 1;
   }
 
   public sync(
@@ -167,22 +174,29 @@ export class ShipRenderer {
     this.group.position.set(ship.position.x, ship.position.y, ship.position.z);
     this.group.rotation.set(ship.pitch, ship.yaw, ship.roll);
 
-    // Plume length & color respond smoothly to velocity + Mach boost
-    const speedNorm = clamp(
-      (ship.forwardSpeed - HOVER_SHIP_CONFIG.minTrimSpeed) /
-        (HOVER_SHIP_CONFIG.machBoostMaxSpeed - HOVER_SHIP_CONFIG.minTrimSpeed),
-      0,
-      1,
-    );
+    if (this.burnoutFlare > 0) {
+      this.burnoutFlare = Math.max(0, this.burnoutFlare - dt * 1.4);
+    }
+
+    // Plume length & color respond smoothly to full 0->415 m/s velocity, Mach boost & BURNOUT flare
+    const speedNorm = clamp(ship.speed / HOVER_SHIP_CONFIG.machBoostMaxSpeed, 0, 1);
     const flicker = 0.92 + Math.sin(elapsed * 48) * 0.08;
-    const plumeLen = lerp(0.85, 3.6, speedNorm) * (ship.isBoosting ? 1.35 : 1) * flicker;
-    const plumeRad = lerp(0.85, 1.35, speedNorm);
+    const burnoutBoost = ship.isBurnout ? 1.38 : 1 + this.burnoutFlare * 0.35;
+    const plumeLen =
+      lerp(0.42, 3.65, speedNorm) *
+      (ship.isBoosting ? 1.35 : 1) *
+      burnoutBoost *
+      flicker;
+    const plumeRad =
+      lerp(0.68, 1.35, speedNorm) * (ship.isBurnout ? 1.32 : 1 + this.burnoutFlare * 0.25);
 
     this.leftPlume.scale.set(plumeRad, plumeRad, plumeLen);
     this.rightPlume.scale.set(plumeRad, plumeRad, plumeLen);
     this.centerPlume.scale.set(plumeRad * 1.15, plumeRad * 1.15, plumeLen * 1.18);
 
-    if (ship.machBroken) {
+    if (ship.isBurnout || this.burnoutFlare > 0.25) {
+      this.plumeMat.color.setHex(0xff6b28);
+    } else if (ship.machBroken) {
       this.plumeMat.color.setHex(0xb8fcff);
     } else if (ship.isBoosting) {
       this.plumeMat.color.setHex(0x3cecff);
@@ -209,12 +223,13 @@ export class ShipRenderer {
       this.machCone.visible = false;
     }
 
-    // Ground shadow directly beneath ship
+    // Ground shadow directly beneath ship, fading gracefully during high dune air-time
     const groundY = terrain.getHeight(ship.position.x + originX, ship.position.z + originZ);
     const altitude = Math.max(0, ship.position.y - groundY);
-    const shadowScale = clamp(1.15 - altitude * 0.035, 0.4, 1.15);
+    const shadowScale = clamp(1.15 - altitude * 0.032, 0.35, 1.15);
     this.shadowDisc.position.set(ship.position.x, groundY + 0.18, ship.position.z);
     this.shadowDisc.scale.setScalar(shadowScale);
+    this.shadowMat.opacity = clamp(0.36 - altitude * 0.014, 0.08, 0.36);
   }
 
   public dispose(): void {
