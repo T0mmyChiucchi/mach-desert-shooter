@@ -43,6 +43,12 @@ export class WebAudioEngine {
     );
 
     this.unsubscribes.push(
+      sim.eventBus.on('DriftBurnout', () => {
+        this.playBurnoutWhoosh();
+      }),
+    );
+
+    this.unsubscribes.push(
       sim.eventBus.on('EnemyDestroyed', () => {
         this.playExplosion();
       }),
@@ -68,19 +74,32 @@ export class WebAudioEngine {
       return;
     }
 
-    const speedNorm = clamp(
-      (sim.ship.forwardSpeed - HOVER_SHIP_CONFIG.minTrimSpeed) /
-        (HOVER_SHIP_CONFIG.machBoostMaxSpeed - HOVER_SHIP_CONFIG.minTrimSpeed),
-      0,
-      1,
+    const speedNorm = clamp(sim.ship.speed / HOVER_SHIP_CONFIG.machBoostMaxSpeed, 0, 1);
+    const driftSlipNorm = sim.ship.isDrifting
+      ? clamp(Math.abs(sim.ship.lateralSpeed) / 100, 0, 1)
+      : 0;
+
+    const freq =
+      lerp(46, 156, speedNorm) +
+      (sim.ship.isBoosting ? 18 : 0) +
+      (sim.ship.isBurnout ? 14 : 0);
+    this.engineOsc.frequency.setTargetAtTime(freq, now, 0.05);
+    this.engineGain.gain.setTargetAtTime(
+      lerp(0.075, 0.24, speedNorm) + (sim.ship.isBurnout ? 0.04 : 0),
+      now,
+      0.05,
     );
 
-    const freq = lerp(56, 152, speedNorm) + (sim.ship.isBoosting ? 18 : 0);
-    this.engineOsc.frequency.setTargetAtTime(freq, now, 0.05);
-    this.engineGain.gain.setTargetAtTime(lerp(0.11, 0.24, speedNorm), now, 0.05);
-
-    this.windFilter.frequency.setTargetAtTime(lerp(280, 1750, speedNorm), now, 0.06);
-    this.windGain.gain.setTargetAtTime(lerp(0.05, 0.28, speedNorm), now, 0.06);
+    this.windFilter.frequency.setTargetAtTime(
+      lerp(240, 1800, speedNorm) + driftSlipNorm * 520,
+      now,
+      0.06,
+    );
+    this.windGain.gain.setTargetAtTime(
+      lerp(0.03, 0.28, speedNorm) + driftSlipNorm * 0.14,
+      now,
+      0.06,
+    );
   }
 
   public dispose(): void {
@@ -248,6 +267,37 @@ export class WebAudioEngine {
     gain.connect(this.masterGain);
     src.start(now);
     src.stop(now + 0.38);
+  }
+
+  private playBurnoutWhoosh(): void {
+    if (
+      this.ctx === null ||
+      this.masterGain === null ||
+      this.noiseBuffer === null ||
+      this.ctx.state !== 'running'
+    ) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.4;
+    filter.frequency.setValueAtTime(1150, now);
+    filter.frequency.exponentialRampToValueAtTime(340, now + 0.36);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.4);
   }
 
   private playShieldHit(): void {

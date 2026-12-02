@@ -46,12 +46,12 @@ export class FloatingOrigin {
     const absX = Math.abs(ship.position.x);
     const absZ = Math.abs(ship.position.z);
 
-    if (absX < FLOATING_ORIGIN_THRESHOLD && absZ < FLOATING_ORIGIN_THRESHOLD) {
+    if (absX <= FLOATING_ORIGIN_THRESHOLD && absZ <= FLOATING_ORIGIN_THRESHOLD) {
       return false;
     }
 
-    const dx = absX >= FLOATING_ORIGIN_THRESHOLD ? ship.position.x : 0;
-    const dz = absZ >= FLOATING_ORIGIN_THRESHOLD ? ship.position.z : 0;
+    const dx = absX > FLOATING_ORIGIN_THRESHOLD ? ship.position.x : 0;
+    const dz = absZ > FLOATING_ORIGIN_THRESHOLD ? ship.position.z : 0;
 
     this.originX += dx;
     this.originZ += dz;

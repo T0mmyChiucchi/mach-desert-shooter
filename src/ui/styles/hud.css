@@ -223,6 +223,34 @@ body,
   opacity: 1;
 }
 
+/* Centered BURNOUT Callout */
+.hud-burnout-callout {
+  position: absolute;
+  left: 50%;
+  top: 32%;
+  transform: translate(-50%, -50%) scale(0.9);
+  pointer-events: none;
+  opacity: 0;
+  font-family: var(--font-mono);
+  font-size: clamp(20px, 3.4vw, 30px);
+  font-weight: 900;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  color: #fff3d6;
+  text-shadow:
+    0 2px 12px rgba(255, 118, 36, 0.9),
+    0 0 24px rgba(255, 174, 66, 0.72);
+  padding: 5px 16px;
+  border-radius: 8px;
+  background: rgba(34, 15, 8, 0.54);
+  border: 1px solid rgba(255, 174, 66, 0.58);
+  transition: opacity 75ms linear, transform 130ms ease-out;
+}
+
+.hud-burnout-callout.is-active {
+  transform: translate(-50%, -50%) scale(1);
+}
+
 .hud-reticle::before,
 .hud-reticle::after {
   content: '';
@@ -342,16 +370,18 @@ body,
 
 .touch-actions {
   pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  gap: 10px;
+  align-items: end;
+  justify-items: end;
   touch-action: none;
 }
 
 .touch-btn {
-  width: 84px;
-  height: 62px;
+  width: 82px;
+  height: 58px;
   border-radius: 16px;
   border: 2px solid rgba(255, 224, 178, 0.45);
   background: rgba(24, 17, 13, 0.48);
@@ -366,6 +396,8 @@ body,
 }
 
 .touch-btn--fire {
+  grid-column: 2;
+  grid-row: 2;
   width: 96px;
   height: 68px;
   border-color: rgba(87, 242, 255, 0.65);
@@ -373,8 +405,17 @@ body,
 }
 
 .touch-btn--boost {
+  grid-column: 2;
+  grid-row: 1;
   border-color: rgba(255, 174, 66, 0.7);
   background: rgba(54, 30, 14, 0.56);
+}
+
+.touch-btn--drift {
+  grid-column: 1;
+  grid-row: 2;
+  border-color: rgba(255, 118, 56, 0.74);
+  background: rgba(52, 22, 14, 0.58);
 }
 
 .touch-btn.is-active {

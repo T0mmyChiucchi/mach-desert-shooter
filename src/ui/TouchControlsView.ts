@@ -2,7 +2,7 @@ import { clamp } from '../domain/math/Vec3.ts';
 import type { CompositeInputAdapter } from '../engine/input/CompositeInputAdapter.ts';
 
 /**
- * Multi-touch landscape virtual joystick (left thumb) + FIRE / BOOST touch buttons (right thumb).
+ * Multi-touch landscape virtual joystick (left thumb) + FIRE / BOOST / DRIFT touch buttons (right thumb).
  * Automatically shown when Touch input mode is active during gameplay.
  */
 export class TouchControlsView {
@@ -11,11 +11,13 @@ export class TouchControlsView {
   private readonly knobEl: HTMLDivElement;
   private readonly fireBtn: HTMLButtonElement;
   private readonly boostBtn: HTMLButtonElement;
+  private readonly driftBtn: HTMLButtonElement;
   private readonly inputAdapter: CompositeInputAdapter;
 
   private joyPointerId: number | null = null;
   private firePointerId: number | null = null;
   private boostPointerId: number | null = null;
+  private driftPointerId: number | null = null;
   private joyCenterX = 0;
   private joyCenterY = 0;
   private joyRadius = 46;
@@ -41,12 +43,18 @@ export class TouchControlsView {
     this.boostBtn.className = 'touch-btn touch-btn--boost';
     this.boostBtn.textContent = 'BOOST';
 
+    this.driftBtn = document.createElement('button');
+    this.driftBtn.type = 'button';
+    this.driftBtn.className = 'touch-btn touch-btn--drift';
+    this.driftBtn.textContent = 'DRIFT';
+
     this.fireBtn = document.createElement('button');
     this.fireBtn.type = 'button';
     this.fireBtn.className = 'touch-btn touch-btn--fire';
     this.fireBtn.textContent = 'FIRE';
 
     actions.appendChild(this.boostBtn);
+    actions.appendChild(this.driftBtn);
     actions.appendChild(this.fireBtn);
     this.root.appendChild(this.joystickEl);
     this.root.appendChild(actions);
@@ -68,6 +76,14 @@ export class TouchControlsView {
         this.boostPointerId = id;
       },
       (pressed) => this.inputAdapter.setTouchSecondary(pressed),
+    );
+    this.bindButtonEvents(
+      this.driftBtn,
+      () => this.driftPointerId,
+      (id) => {
+        this.driftPointerId = id;
+      },
+      (pressed) => this.inputAdapter.setTouchBrake(pressed),
     );
   }
 
@@ -162,11 +178,14 @@ export class TouchControlsView {
     this.joyPointerId = null;
     this.firePointerId = null;
     this.boostPointerId = null;
+    this.driftPointerId = null;
     this.knobEl.style.transform = 'translate3d(0px, 0px, 0px)';
     this.fireBtn.classList.remove('is-active');
     this.boostBtn.classList.remove('is-active');
+    this.driftBtn.classList.remove('is-active');
     this.inputAdapter.setTouchJoystick(0, 0);
     this.inputAdapter.setTouchPrimary(false);
     this.inputAdapter.setTouchSecondary(false);
+    this.inputAdapter.setTouchBrake(false);
   }
 }

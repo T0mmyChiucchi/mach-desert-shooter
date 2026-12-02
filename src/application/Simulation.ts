@@ -5,6 +5,7 @@ import {
   HOVER_SHIP_CONFIG,
   resetHoverShip,
   type HoverShip,
+  type MutableHoverShip,
 } from '../domain/entities/HoverShip.ts';
 import { createParticleSlot, type Particle } from '../domain/entities/Particle.ts';
 import { createPlayer, resetPlayer, type Player } from '../domain/entities/Player.ts';
@@ -50,6 +51,9 @@ export class Simulation {
   public readonly player: Player;
   public readonly vehicles: readonly HoverShip[];
 
+  private readonly shipState: MutableHoverShip;
+  private readonly mutableVehicles: MutableHoverShip[];
+
   public readonly enemies = new FixedPool<EnemyUnit>(24, (i) => createEnemySlot(i));
   public readonly playerBolts = new FixedPool<Projectile>(64, () =>
     createProjectileSlot(ProjectileOwner.Player),
@@ -72,9 +76,11 @@ export class Simulation {
 
   constructor() {
     const startGroundY = this.terrain.getHeight(0, 0);
-    this.ship = createHoverShip(startGroundY);
+    this.shipState = createHoverShip(startGroundY);
+    this.ship = this.shipState;
     this.player = createPlayer(this.ship.id);
-    this.vehicles = [this.ship];
+    this.mutableVehicles = [this.shipState];
+    this.vehicles = this.mutableVehicles;
   }
 
   public startNewRun(): void {
@@ -157,13 +163,15 @@ export class Simulation {
   private fixedUpdate(dt: number, state: GameState): void {
     if (state === GameState.Menu) {
       this.menuCruiseTime += dt;
-      this.menuAutopilotInput.moveX = Math.sin(this.menuCruiseTime * 0.28) * 0.22;
-      this.menuAutopilotInput.moveY = -0.15;
+      this.menuAutopilotInput.moveX = Math.sin(this.menuCruiseTime * 0.28) * 0.28;
+      this.menuAutopilotInput.moveY = 0.78;
+      this.menuAutopilotInput.strafeX = 0;
+      this.menuAutopilotInput.brake = false;
       this.menuAutopilotInput.primaryAction = false;
       this.menuAutopilotInput.secondaryAction = false;
 
       stepHoverShip(
-        this.ship,
+        this.shipState,
         this.menuAutopilotInput,
         this.terrain,
         this.floatingOrigin.originX,
@@ -197,7 +205,7 @@ export class Simulation {
     );
 
     this.player.distanceTraveled += this.hoverStepResult.distanceDelta;
-    const currentMach = activeShip.forwardSpeed / HOVER_SHIP_CONFIG.mach1Speed;
+    const currentMach = activeShip.speed / HOVER_SHIP_CONFIG.mach1Speed;
     if (currentMach > this.player.peakMach) {
       this.player.peakMach = currentMach;
     }
@@ -205,8 +213,16 @@ export class Simulation {
     if (this.hoverStepResult.machJustBroken) {
       this.eventBus.emit({
         type: 'MachBarrierBroken',
-        speed: activeShip.forwardSpeed,
+        speed: activeShip.speed,
         mach: currentMach,
+      });
+    }
+
+    if (this.hoverStepResult.burnoutTriggered) {
+      this.eventBus.emit({
+        type: 'DriftBurnout',
+        speed: activeShip.speed,
+        slipAngleRad: activeShip.slipAngleRad,
       });
     }
 
@@ -250,11 +266,11 @@ export class Simulation {
     );
   }
 
-  private getActiveVehicle(): HoverShip | null {
+  private getActiveVehicle(): MutableHoverShip | null {
     if (this.player.activeVehicleId === null) return null;
-    for (let i = 0; i < this.vehicles.length; i++) {
-      if (this.vehicles[i].id === this.player.activeVehicleId) {
-        return this.vehicles[i];
+    for (let i = 0; i < this.mutableVehicles.length; i++) {
+      if (this.mutableVehicles[i].id === this.player.activeVehicleId) {
+        return this.mutableVehicles[i];
       }
     }
     return null;
@@ -263,7 +279,7 @@ export class Simulation {
   private resetWorldEntities(): void {
     this.floatingOrigin.reset();
     const groundY = this.terrain.getHeight(0, 0);
-    resetHoverShip(this.ship, groundY);
+    resetHoverShip(this.shipState, groundY);
     resetPlayer(this.player, this.ship.id);
     this.enemies.resetAll();
     this.playerBolts.resetAll();

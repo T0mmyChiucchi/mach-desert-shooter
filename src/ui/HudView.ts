@@ -14,6 +14,7 @@ export class HudView {
   private readonly heatPctEl: HTMLSpanElement;
   private readonly heatFillEl: HTMLDivElement;
   private readonly reticleEl: HTMLDivElement;
+  private readonly burnoutCalloutEl: HTMLDivElement;
   private readonly damageFlashEl: HTMLDivElement;
   private readonly machFlashEl: HTMLDivElement;
   private readonly pauseBtn: HTMLButtonElement;
@@ -82,9 +83,13 @@ export class HudView {
     top.appendChild(shieldCard);
     top.appendChild(topRight);
 
-    // Center reticle
+    // Center reticle & BURNOUT drift callout
     this.reticleEl = document.createElement('div');
     this.reticleEl.className = 'hud-reticle';
+
+    this.burnoutCalloutEl = document.createElement('div');
+    this.burnoutCalloutEl.className = 'hud-burnout-callout';
+    this.burnoutCalloutEl.textContent = 'BURNOUT';
 
     // Bottom cockpit telemetry
     const bottom = document.createElement('div');
@@ -98,7 +103,7 @@ export class HudView {
     const speedWrap = document.createElement('div');
     this.speedValEl = document.createElement('span');
     this.speedValEl.className = 'hud-speed-readout hud-value-mono';
-    this.speedValEl.textContent = '120';
+    this.speedValEl.textContent = '0';
     const unit = document.createElement('span');
     unit.className = 'hud-speed-unit';
     unit.textContent = 'M/S';
@@ -107,7 +112,7 @@ export class HudView {
 
     this.machBadgeEl = document.createElement('span');
     this.machBadgeEl.className = 'hud-mach-badge hud-value-mono';
-    this.machBadgeEl.textContent = 'MACH 0.35';
+    this.machBadgeEl.textContent = 'MACH 0.00';
     speedRow.appendChild(speedWrap);
     speedRow.appendChild(this.machBadgeEl);
 
@@ -135,6 +140,7 @@ export class HudView {
 
     this.root.appendChild(top);
     this.root.appendChild(this.reticleEl);
+    this.root.appendChild(this.burnoutCalloutEl);
     this.root.appendChild(bottom);
     parent.appendChild(this.root);
   }
@@ -164,6 +170,21 @@ export class HudView {
     const isSupersonic = snapshot.machNumber >= 1.0;
     this.machBadgeEl.classList.toggle('is-supersonic', isSupersonic);
     this.reticleEl.classList.toggle('is-mach', isSupersonic || snapshot.machFlash > 0.1);
+
+    const bf = snapshot.burnoutFlash;
+    if (bf <= 0.01) {
+      this.burnoutCalloutEl.style.opacity = '0';
+      this.burnoutCalloutEl.classList.remove('is-active');
+    } else {
+      const alpha =
+        bf > 0.85
+          ? Math.max(0.25, Math.min(1, (1 - bf) / 0.15))
+          : bf < 0.35
+            ? Math.max(0, Math.min(1, bf / 0.35))
+            : 1;
+      this.burnoutCalloutEl.style.opacity = alpha.toFixed(2);
+      this.burnoutCalloutEl.classList.add('is-active');
+    }
 
     const heatRatio = Math.max(0, Math.min(1, snapshot.boostHeat));
     this.heatPctEl.textContent = snapshot.boostOverheated

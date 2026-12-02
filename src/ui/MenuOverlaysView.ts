@@ -62,8 +62,8 @@ export class MenuOverlaysView {
     this.controlsEl = document.createElement('div');
     this.controlsEl.className = 'overlay-controls-grid';
     this.controlsEl.innerHTML =
-      '<div><strong>Desktop:</strong> A/D or Arrows steer &bull; W/S throttle trim &bull; Space / LMB fire &bull; Shift / RMB Mach boost &bull; Esc/P pause</div>' +
-      '<div style="margin-top:4px"><strong>Touch:</strong> Left joystick steer/trim &bull; Right pads FIRE &amp; BOOST</div>';
+      '<div><strong>Desktop:</strong> W/S thrust &amp; brake &bull; A/D or Arrows 360&deg; steer (Q/E strafe) &bull; S+A/D BURNOUT drift &bull; Space/LMB fire &bull; Shift/RMB boost &bull; Esc/P pause</div>' +
+      '<div style="margin-top:4px"><strong>Touch:</strong> Left stick 360&deg; steer &amp; throttle/brake &bull; Right pads FIRE, BOOST &amp; DRIFT</div>';
 
     this.actionsEl = document.createElement('div');
     this.actionsEl.className = 'overlay-actions';

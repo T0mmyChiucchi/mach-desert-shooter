@@ -7,6 +7,9 @@ export interface HudSnapshot {
   boostHeat: number;
   boostOverheated: boolean;
   isBoosting: boolean;
+  isDrifting: boolean;
+  isBurnout: boolean;
+  isAirborne: boolean;
   shield: number;
   maxShield: number;
   score: number;
@@ -16,16 +19,20 @@ export interface HudSnapshot {
   gameState: GameState;
   inputMode: InputMode;
   machFlash: number;
+  burnoutFlash: number;
   damageFlash: number;
 }
 
 export function createHudSnapshot(): HudSnapshot {
   return {
-    speedMps: 120,
-    machNumber: 120 / 343,
+    speedMps: 0,
+    machNumber: 0,
     boostHeat: 0,
     boostOverheated: false,
     isBoosting: false,
+    isDrifting: false,
+    isBurnout: false,
+    isAirborne: false,
     shield: 100,
     maxShield: 100,
     score: 0,
@@ -35,6 +42,7 @@ export function createHudSnapshot(): HudSnapshot {
     gameState: GameState.Menu,
     inputMode: InputMode.Desktop,
     machFlash: 0,
+    burnoutFlash: 0,
     damageFlash: 0,
   };
 }
