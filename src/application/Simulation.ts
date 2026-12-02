@@ -1,0 +1,276 @@
+import { createEnemySlot, type EnemyUnit } from '../domain/entities/EnemyUnit.ts';
+import { GameState } from '../domain/entities/Faction.ts';
+import {
+  createHoverShip,
+  HOVER_SHIP_CONFIG,
+  resetHoverShip,
+  type HoverShip,
+} from '../domain/entities/HoverShip.ts';
+import { createParticleSlot, type Particle } from '../domain/entities/Particle.ts';
+import { createPlayer, resetPlayer, type Player } from '../domain/entities/Player.ts';
+import {
+  createProjectileSlot,
+  ProjectileOwner,
+  type Projectile,
+} from '../domain/entities/Projectile.ts';
+import {
+  createHoverStepResult,
+  stepHoverShip,
+} from '../domain/physics/HoverPhysics.ts';
+import type { IHudPresenter } from '../domain/ports/IHudPresenter.ts';
+import {
+  createInputSnapshot,
+  type IInputPort,
+  type InputSnapshot,
+} from '../domain/ports/IInputPort.ts';
+import { TerrainHeightField } from '../domain/world/TerrainHeightField.ts';
+import { EventBus } from './events/EventBus.ts';
+import { FixedPool } from './pools/FixedPool.ts';
+import { GameStateMachine } from './state/GameState.ts';
+import { CombatSystem } from './systems/CombatSystem.ts';
+import { EnemySystem } from './systems/EnemySystem.ts';
+import { HudSnapshotTracker } from './systems/HudSnapshotTracker.ts';
+import { FloatingOrigin } from './world/FloatingOrigin.ts';
+
+export const FIXED_DT = 1 / 60;
+const MAX_FRAME_DT = 0.05;
+const MAX_SUBSTEPS = 4;
+
+/**
+ * Fixed-timestep 60 Hz simulation core. Owns pools, world state, floating origin,
+ * and discrete EventBus without any Three.js or DOM dependencies.
+ */
+export class Simulation {
+  public readonly terrain = new TerrainHeightField();
+  public readonly eventBus = new EventBus();
+  public readonly stateMachine = new GameStateMachine(this.eventBus);
+  public readonly floatingOrigin = new FloatingOrigin(this.eventBus);
+
+  public readonly ship: HoverShip;
+  public readonly player: Player;
+  public readonly vehicles: readonly HoverShip[];
+
+  public readonly enemies = new FixedPool<EnemyUnit>(24, (i) => createEnemySlot(i));
+  public readonly playerBolts = new FixedPool<Projectile>(64, () =>
+    createProjectileSlot(ProjectileOwner.Player),
+  );
+  public readonly enemyBolts = new FixedPool<Projectile>(48, () =>
+    createProjectileSlot(ProjectileOwner.Enemy),
+  );
+  public readonly particles = new FixedPool<Particle>(120, () => createParticleSlot());
+
+  private readonly enemySystem = new EnemySystem();
+  private readonly combatSystem = new CombatSystem();
+  private readonly hudTracker = new HudSnapshotTracker(this.eventBus);
+
+  private readonly inputSnapshot: InputSnapshot = createInputSnapshot();
+  private readonly menuAutopilotInput: InputSnapshot = createInputSnapshot();
+  private readonly hoverStepResult = createHoverStepResult();
+
+  private accumulator = 0;
+  private menuCruiseTime = 0;
+
+  constructor() {
+    const startGroundY = this.terrain.getHeight(0, 0);
+    this.ship = createHoverShip(startGroundY);
+    this.player = createPlayer(this.ship.id);
+    this.vehicles = [this.ship];
+  }
+
+  public startNewRun(): void {
+    this.resetWorldEntities();
+    if (this.stateMachine.getState() !== GameState.Playing) {
+      this.stateMachine.transition(GameState.Playing);
+    }
+    this.enemySystem.seedInitialWave(
+      this.ship,
+      this.enemies,
+      this.terrain,
+      this.floatingOrigin.originX,
+      this.floatingOrigin.originZ,
+    );
+    this.hudTracker.reset();
+  }
+
+  public togglePause(): void {
+    const state = this.stateMachine.getState();
+    if (state === GameState.Playing) {
+      this.stateMachine.transition(GameState.Paused);
+    } else if (state === GameState.Paused) {
+      this.stateMachine.transition(GameState.Playing);
+    }
+  }
+
+  public pauseIfPlaying(): void {
+    if (this.stateMachine.getState() === GameState.Playing) {
+      this.stateMachine.transition(GameState.Paused);
+    }
+  }
+
+  public returnToMenu(): void {
+    this.resetWorldEntities();
+    this.stateMachine.transition(GameState.Menu);
+    this.hudTracker.reset();
+  }
+
+  public step(
+    rawDt: number,
+    inputPort: IInputPort,
+    hudPresenter: IHudPresenter,
+  ): void {
+    const dt = Math.min(Math.max(rawDt, 0), MAX_FRAME_DT);
+    inputPort.sample(this.inputSnapshot);
+
+    if (this.inputSnapshot.pausePressed) {
+      this.togglePause();
+    }
+
+    const state = this.stateMachine.getState();
+
+    if (state === GameState.Playing || state === GameState.Menu) {
+      this.accumulator += dt;
+      let substeps = 0;
+
+      while (this.accumulator >= FIXED_DT && substeps < MAX_SUBSTEPS) {
+        this.fixedUpdate(FIXED_DT, state);
+        this.accumulator -= FIXED_DT;
+        substeps++;
+      }
+
+      if (substeps === MAX_SUBSTEPS && this.accumulator > FIXED_DT) {
+        this.accumulator = 0;
+      }
+    } else {
+      this.accumulator = 0;
+    }
+
+    this.hudTracker.update(
+      dt,
+      this.player,
+      this.ship,
+      this.stateMachine,
+      inputPort.getInputMode(),
+      hudPresenter,
+    );
+  }
+
+  private fixedUpdate(dt: number, state: GameState): void {
+    if (state === GameState.Menu) {
+      this.menuCruiseTime += dt;
+      this.menuAutopilotInput.moveX = Math.sin(this.menuCruiseTime * 0.28) * 0.22;
+      this.menuAutopilotInput.moveY = -0.15;
+      this.menuAutopilotInput.primaryAction = false;
+      this.menuAutopilotInput.secondaryAction = false;
+
+      stepHoverShip(
+        this.ship,
+        this.menuAutopilotInput,
+        this.terrain,
+        this.floatingOrigin.originX,
+        this.floatingOrigin.originZ,
+        dt,
+        this.hoverStepResult,
+      );
+
+      this.floatingOrigin.maybeShift(
+        this.ship,
+        this.enemies,
+        this.playerBolts,
+        this.enemyBolts,
+        this.particles,
+      );
+      return;
+    }
+
+    // Active gameplay step
+    const activeShip = this.getActiveVehicle();
+    if (activeShip === null) return;
+
+    stepHoverShip(
+      activeShip,
+      this.inputSnapshot,
+      this.terrain,
+      this.floatingOrigin.originX,
+      this.floatingOrigin.originZ,
+      dt,
+      this.hoverStepResult,
+    );
+
+    this.player.distanceTraveled += this.hoverStepResult.distanceDelta;
+    const currentMach = activeShip.forwardSpeed / HOVER_SHIP_CONFIG.mach1Speed;
+    if (currentMach > this.player.peakMach) {
+      this.player.peakMach = currentMach;
+    }
+
+    if (this.hoverStepResult.machJustBroken) {
+      this.eventBus.emit({
+        type: 'MachBarrierBroken',
+        speed: activeShip.forwardSpeed,
+        mach: currentMach,
+      });
+    }
+
+    this.enemySystem.update(
+      dt,
+      activeShip,
+      this.enemies,
+      this.enemyBolts,
+      this.terrain,
+      this.floatingOrigin.originX,
+      this.floatingOrigin.originZ,
+      this.eventBus,
+    );
+
+    this.combatSystem.update(
+      dt,
+      this.player,
+      activeShip,
+      this.inputSnapshot,
+      this.enemies,
+      this.playerBolts,
+      this.enemyBolts,
+      this.particles,
+      this.terrain,
+      this.floatingOrigin.originX,
+      this.floatingOrigin.originZ,
+      this.eventBus,
+    );
+
+    if (activeShip.shield <= 0) {
+      this.stateMachine.transition(GameState.GameOver);
+      return;
+    }
+
+    this.floatingOrigin.maybeShift(
+      activeShip,
+      this.enemies,
+      this.playerBolts,
+      this.enemyBolts,
+      this.particles,
+    );
+  }
+
+  private getActiveVehicle(): HoverShip | null {
+    if (this.player.activeVehicleId === null) return null;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      if (this.vehicles[i].id === this.player.activeVehicleId) {
+        return this.vehicles[i];
+      }
+    }
+    return null;
+  }
+
+  private resetWorldEntities(): void {
+    this.floatingOrigin.reset();
+    const groundY = this.terrain.getHeight(0, 0);
+    resetHoverShip(this.ship, groundY);
+    resetPlayer(this.player, this.ship.id);
+    this.enemies.resetAll();
+    this.playerBolts.resetAll();
+    this.enemyBolts.resetAll();
+    this.particles.resetAll();
+    this.enemySystem.reset();
+    this.combatSystem.reset();
+    this.accumulator = 0;
+  }
+}
