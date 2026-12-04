@@ -6,10 +6,8 @@ import type { Projectile } from '../../domain/entities/Projectile.ts';
 import { copyVec3 } from '../../domain/math/Vec3.ts';
 import { segmentSphereIntersect } from '../../domain/physics/CollisionMath.ts';
 import type { InputSnapshot } from '../../domain/ports/IInputPort.ts';
-import {
-  createPropPlacement,
-  findCollidingSpire,
-} from '../../domain/world/ChunkPropGenerator.ts';
+import { createPropPlacement } from '../../domain/world/ChunkPropGenerator.ts';
+import { findCollidingRockProp } from '../../domain/world/RockCollision.ts';
 import type { TerrainHeightField } from '../../domain/world/TerrainHeightField.ts';
 import type { EventBus } from '../events/EventBus.ts';
 import type { FixedPool } from '../pools/FixedPool.ts';
@@ -99,6 +97,17 @@ export class CombatSystem {
             0xffd166,
             28,
           );
+          eventBus.emit({
+            type: 'EnemyDamaged',
+            behavior: enemy.behavior,
+            faction: enemy.faction,
+            damage: bolt.damage,
+            healthRemaining: enemy.health,
+            maxHealth: enemy.maxHealth,
+            x: enemy.position.x,
+            y: enemy.position.y,
+            z: enemy.position.z,
+          });
         }
         break;
       }
@@ -171,7 +180,7 @@ export class CombatSystem {
 
     const worldX = ship.position.x + originX;
     const worldZ = ship.position.z + originZ;
-    const colliding = findCollidingSpire(
+    const colliding = findCollidingRockProp(
       worldX,
       ship.position.y,
       worldZ,

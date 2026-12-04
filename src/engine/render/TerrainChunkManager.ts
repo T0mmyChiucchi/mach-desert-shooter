@@ -18,10 +18,10 @@ interface TerrainChunkSlot {
   readonly colorAttr: THREE.BufferAttribute;
 }
 
-const COLOR_TROUGH = new THREE.Color(0xc98045);
-const COLOR_MID = new THREE.Color(0xe6ad69);
-const COLOR_CREST = new THREE.Color(0xf8d49c);
-const COLOR_POI_PAD = new THREE.Color(0xd5af82);
+const COLOR_TROUGH = new THREE.Color(0xcfa16a);
+const COLOR_MID = new THREE.Color(0xd9ab74);
+const COLOR_CREST = new THREE.Color(0xe5bd88);
+const COLOR_POI_PAD = new THREE.Color(0xd2a876);
 const SCRATCH_COLOR = new THREE.Color();
 
 /**

@@ -1,189 +1,342 @@
+import { clamp } from '../math/Vec3.ts';
+import { populateGroundScatterAndArches } from './ChunkGroundScatter.ts';
+import {
+  BUTTES_PER_CHUNK,
+  hasNearbyProp,
+  hashUnit,
+  isInSpawnOrLaunchClearing,
+  MESAS_PER_CHUNK,
+  OUTCROPS_PER_CHUNK,
+  TERRAIN_CHUNK_SIZE,
+  type ChunkPropTargets,
+  type ClusterAnchor,
+  type PropPlacement,
+} from './ChunkPropTypes.ts';
 import type { TerrainHeightField } from './TerrainHeightField.ts';
 
-export const TERRAIN_CHUNK_SIZE = 480;
-export const SPIRES_PER_CHUNK = 20;
-export const ARCHES_PER_CHUNK = 4;
+export {
+  ARCHES_PER_CHUNK,
+  BUTTES_PER_CHUNK,
+  createPropPlacement,
+  MESAS_PER_CHUNK,
+  OUTCROPS_PER_CHUNK,
+  PEBBLES_PER_CHUNK,
+  TERRAIN_CHUNK_SIZE,
+  type ChunkPropTargets,
+  type PropPlacement,
+} from './ChunkPropTypes.ts';
 
-export interface PropPlacement {
-  active: boolean;
-  worldX: number;
-  worldY: number;
-  worldZ: number;
-  yaw: number;
-  scaleX: number;
-  scaleY: number;
-  scaleZ: number;
-  collisionRadius: number;
-}
-
-export function createPropPlacement(): PropPlacement {
-  return {
-    active: false,
-    worldX: 0,
-    worldY: 0,
-    worldZ: 0,
-    yaw: 0,
-    scaleX: 1,
-    scaleY: 1,
-    scaleZ: 1,
-    collisionRadius: 0,
-  };
-}
+const SCRATCH_CLUSTER_A: ClusterAnchor = { active: false, centerX: 0, centerZ: 0 };
+const SCRATCH_CLUSTER_B: ClusterAnchor = { active: false, centerX: 0, centerZ: 0 };
 
 /**
- * Deterministic rock spire and canyon arch placement per terrain chunk.
- * Both rendering and spire collision sample the exact same deterministic coordinates.
+ * Deterministic Monument Valley mesa, stepped butte, outcrop, arch, and ground pebble
+ * placement per terrain chunk. Rendering and collision sample identical world coordinates.
  */
 export function populateChunkProps(
   chunkIx: number,
   chunkIz: number,
   terrain: TerrainHeightField,
-  spiresOut: PropPlacement[],
-  spireOffset: number,
-  archesOut: PropPlacement[],
-  archOffset: number,
+  targets: ChunkPropTargets,
 ): void {
   const chunkCenterX = chunkIx * TERRAIN_CHUNK_SIZE;
   const chunkCenterZ = chunkIz * TERRAIN_CHUNK_SIZE;
 
-  for (let i = 0; i < SPIRES_PER_CHUNK; i++) {
-    const slot = spiresOut[spireOffset + i];
-    computeSpirePlacement(chunkIx, chunkIz, i, chunkCenterX, chunkCenterZ, terrain, slot);
+  computeClusterAnchors(
+    chunkIx,
+    chunkIz,
+    chunkCenterX,
+    chunkCenterZ,
+    SCRATCH_CLUSTER_A,
+    SCRATCH_CLUSTER_B,
+  );
+
+  for (let i = 0; i < MESAS_PER_CHUNK; i++) {
+    computeMesaPlacement(
+      chunkIx,
+      chunkIz,
+      i,
+      SCRATCH_CLUSTER_A,
+      SCRATCH_CLUSTER_B,
+      terrain,
+      targets.mesas,
+      targets.mesaOffset,
+      targets.mesas[targets.mesaOffset + i],
+    );
   }
 
-  for (let i = 0; i < ARCHES_PER_CHUNK; i++) {
-    const slot = archesOut[archOffset + i];
-    computeArchPlacement(chunkIx, chunkIz, i, chunkCenterX, chunkCenterZ, terrain, slot);
+  for (let i = 0; i < BUTTES_PER_CHUNK; i++) {
+    computeButtePlacement(
+      chunkIx,
+      chunkIz,
+      i,
+      SCRATCH_CLUSTER_A,
+      SCRATCH_CLUSTER_B,
+      terrain,
+      targets.mesas,
+      targets.mesaOffset,
+      targets.buttes,
+      targets.butteOffset,
+      targets.buttes[targets.butteOffset + i],
+    );
   }
+
+  for (let i = 0; i < OUTCROPS_PER_CHUNK; i++) {
+    computeOutcropPlacement(
+      chunkIx,
+      chunkIz,
+      i,
+      chunkCenterX,
+      chunkCenterZ,
+      SCRATCH_CLUSTER_A,
+      SCRATCH_CLUSTER_B,
+      terrain,
+      targets.outcrops[targets.outcropOffset + i],
+    );
+  }
+
+  populateGroundScatterAndArches(
+    chunkIx,
+    chunkIz,
+    chunkCenterX,
+    chunkCenterZ,
+    terrain,
+    targets.arches,
+    targets.archOffset,
+    targets.pebbles,
+    targets.pebbleOffset,
+  );
 }
 
-/**
- * Checks whether (worldX, worldY, worldZ) grazes any deterministic rock spire in the current chunk.
- * Returns collision radius if grazing, or -1 if clear, writing spire center into `outSpire`.
- */
-export function findCollidingSpire(
-  worldX: number,
-  worldY: number,
-  worldZ: number,
-  shipRadius: number,
-  terrain: TerrainHeightField,
-  outSpire: PropPlacement,
-): boolean {
-  const chunkIx = Math.round(worldX / TERRAIN_CHUNK_SIZE);
-  const chunkIz = Math.round(worldZ / TERRAIN_CHUNK_SIZE);
-  const centerX = chunkIx * TERRAIN_CHUNK_SIZE;
-  const centerZ = chunkIz * TERRAIN_CHUNK_SIZE;
-
-  for (let i = 0; i < SPIRES_PER_CHUNK; i++) {
-    computeSpirePlacement(chunkIx, chunkIz, i, centerX, centerZ, terrain, outSpire);
-    if (!outSpire.active) continue;
-
-    const spireHeight = 20 * outSpire.scaleY;
-    if (worldY > outSpire.worldY + spireHeight || worldY < outSpire.worldY - 2) {
-      continue;
-    }
-
-    const dx = worldX - outSpire.worldX;
-    const dz = worldZ - outSpire.worldZ;
-    const combinedR = outSpire.collisionRadius + shipRadius;
-    if (dx * dx + dz * dz <= combinedR * combinedR) {
-      return true;
-    }
+export function computeClusterAnchors(
+  chunkIx: number,
+  chunkIz: number,
+  chunkCenterX: number,
+  chunkCenterZ: number,
+  outA: ClusterAnchor,
+  outB: ClusterAnchor,
+): void {
+  if (chunkIx === 0 && chunkIz === -1) {
+    outA.active = true;
+    outA.centerX = -148;
+    outA.centerZ = -385;
+    outB.active = true;
+    outB.centerX = 156;
+    outB.centerZ = -445;
+    return;
   }
 
-  return false;
+  const maskA = hashUnit(chunkIx, chunkIz, 901);
+  const maskB = hashUnit(chunkIx, chunkIz, 902);
+  const half = TERRAIN_CHUNK_SIZE * 0.28;
+
+  outA.active = maskA > 0.26;
+  outA.centerX = chunkCenterX + (hashUnit(chunkIx, chunkIz, 903) * 2 - 1) * half;
+  outA.centerZ = chunkCenterZ + (hashUnit(chunkIx, chunkIz, 904) * 2 - 1) * half;
+
+  outB.active = outA.active && maskB > 0.56;
+  const angleB = hashUnit(chunkIx, chunkIz, 905) * Math.PI * 2;
+  const distB = 145 + hashUnit(chunkIx, chunkIz, 906) * 55;
+  outB.centerX = clamp(
+    outA.centerX + Math.cos(angleB) * distB,
+    chunkCenterX - TERRAIN_CHUNK_SIZE * 0.31,
+    chunkCenterX + TERRAIN_CHUNK_SIZE * 0.31,
+  );
+  outB.centerZ = clamp(
+    outA.centerZ + Math.sin(angleB) * distB,
+    chunkCenterZ - TERRAIN_CHUNK_SIZE * 0.31,
+    chunkCenterZ + TERRAIN_CHUNK_SIZE * 0.31,
+  );
 }
 
-function computeSpirePlacement(
+export function computeMesaPlacement(
   chunkIx: number,
   chunkIz: number,
   index: number,
-  chunkCenterX: number,
-  chunkCenterZ: number,
+  clusterA: ClusterAnchor,
+  clusterB: ClusterAnchor,
   terrain: TerrainHeightField,
+  existingMesas: readonly PropPlacement[] | null,
+  mesaOffset: number,
   out: PropPlacement,
 ): void {
-  const h0 = hashUnit(chunkIx, chunkIz, index * 7 + 1);
-  const h1 = hashUnit(chunkIx, chunkIz, index * 7 + 2);
-  const h2 = hashUnit(chunkIx, chunkIz, index * 7 + 3);
-  const h3 = hashUnit(chunkIx, chunkIz, index * 7 + 4);
-  const h4 = hashUnit(chunkIx, chunkIz, index * 7 + 5);
+  const cluster = index < 4 ? clusterA : clusterB;
+  const h0 = hashUnit(chunkIx, chunkIz, 1100 + index * 13 + 1);
+  if (!cluster.active || h0 < 0.22) {
+    out.active = false;
+    return;
+  }
 
-  const half = TERRAIN_CHUNK_SIZE * 0.45;
-  const worldX = chunkCenterX + (h0 * 2 - 1) * half;
-  const worldZ = chunkCenterZ + (h1 * 2 - 1) * half;
+  const h1 = hashUnit(chunkIx, chunkIz, 1100 + index * 13 + 2);
+  const h2 = hashUnit(chunkIx, chunkIz, 1100 + index * 13 + 3);
+  const h3 = hashUnit(chunkIx, chunkIz, 1100 + index * 13 + 4);
+  const h4 = hashUnit(chunkIx, chunkIz, 1100 + index * 13 + 5);
+  const h5 = hashUnit(chunkIx, chunkIz, 1100 + index * 13 + 6);
 
-  if (isInSpawnClearing(worldX, worldZ) || terrain.isNearPoi(worldX, worldZ, 24)) {
+  const localIdx = index < 4 ? index : index - 4;
+  const sectorAngle = (localIdx / (index < 4 ? 4 : 2)) * Math.PI * 2 + (h1 - 0.5) * 1.15;
+  const radial = 18 + h2 * 78;
+  const worldX = cluster.centerX + Math.cos(sectorAngle) * radial;
+  const worldZ = cluster.centerZ + Math.sin(sectorAngle) * radial;
+
+  const maxOffset = TERRAIN_CHUNK_SIZE * 0.38;
+  if (
+    Math.abs(worldX - chunkIx * TERRAIN_CHUNK_SIZE) > maxOffset ||
+    Math.abs(worldZ - chunkIz * TERRAIN_CHUNK_SIZE) > maxOffset ||
+    isInSpawnOrLaunchClearing(worldX, worldZ, 34) ||
+    terrain.isNearPoi(worldX, worldZ, 42) ||
+    hasNearbyProp(existingMesas, mesaOffset, index, worldX, worldZ, 42)
+  ) {
     out.active = false;
     return;
   }
 
   const groundY = terrain.getHeight(worldX, worldZ);
-  const scaleXZ = 0.85 + h2 * 1.15;
-  const scaleY = 0.9 + h3 * 1.45;
+  const scaleXZ = 0.85 + h3 * 0.65;
+  const scaleY = 0.92 + h4 * 0.68;
 
   out.active = true;
   out.worldX = worldX;
-  out.worldY = groundY - 1.2;
+  out.worldY = groundY - 2.4;
   out.worldZ = worldZ;
-  out.yaw = h4 * Math.PI * 2;
+  out.yaw = h5 * Math.PI * 2;
+  out.tiltX = 0;
+  out.tiltZ = 0;
+  out.scaleX = scaleXZ;
+  out.scaleY = scaleY;
+  out.scaleZ = scaleXZ * (0.86 + h1 * 0.28);
+  out.collisionRadius = 15.5 * scaleXZ;
+  out.topRadius = 9.4 * scaleXZ;
+  out.height = 34 * scaleY;
+  out.tintIndex = Math.floor(h2 * 4) % 4;
+}
+
+export function computeButtePlacement(
+  chunkIx: number,
+  chunkIz: number,
+  index: number,
+  clusterA: ClusterAnchor,
+  clusterB: ClusterAnchor,
+  terrain: TerrainHeightField,
+  existingMesas: readonly PropPlacement[] | null,
+  mesaOffset: number,
+  existingButtes: readonly PropPlacement[] | null,
+  butteOffset: number,
+  out: PropPlacement,
+): void {
+  const cluster = index < 4 ? clusterA : clusterB;
+  const h0 = hashUnit(chunkIx, chunkIz, 2100 + index * 13 + 1);
+  if (!cluster.active || h0 < 0.25) {
+    out.active = false;
+    return;
+  }
+
+  const h1 = hashUnit(chunkIx, chunkIz, 2100 + index * 13 + 2);
+  const h2 = hashUnit(chunkIx, chunkIz, 2100 + index * 13 + 3);
+  const h3 = hashUnit(chunkIx, chunkIz, 2100 + index * 13 + 4);
+  const h4 = hashUnit(chunkIx, chunkIz, 2100 + index * 13 + 5);
+  const h5 = hashUnit(chunkIx, chunkIz, 2100 + index * 13 + 6);
+
+  const angle = h1 * Math.PI * 2;
+  const radial = 28 + h2 * 86;
+  const worldX = cluster.centerX + Math.cos(angle) * radial;
+  const worldZ = cluster.centerZ + Math.sin(angle) * radial;
+
+  const maxOffset = TERRAIN_CHUNK_SIZE * 0.4;
+  if (
+    Math.abs(worldX - chunkIx * TERRAIN_CHUNK_SIZE) > maxOffset ||
+    Math.abs(worldZ - chunkIz * TERRAIN_CHUNK_SIZE) > maxOffset ||
+    isInSpawnOrLaunchClearing(worldX, worldZ, 28) ||
+    terrain.isNearPoi(worldX, worldZ, 34) ||
+    hasNearbyProp(existingMesas, mesaOffset, MESAS_PER_CHUNK, worldX, worldZ, 28) ||
+    hasNearbyProp(existingButtes, butteOffset, index, worldX, worldZ, 22)
+  ) {
+    out.active = false;
+    return;
+  }
+
+  const groundY = terrain.getHeight(worldX, worldZ);
+  const scaleXZ = 0.85 + h3 * 0.58;
+  const scaleY = 0.9 + h4 * 0.65;
+
+  out.active = true;
+  out.worldX = worldX;
+  out.worldY = groundY - 2.0;
+  out.worldZ = worldZ;
+  out.yaw = h5 * Math.PI * 2;
+  out.tiltX = 0;
+  out.tiltZ = 0;
   out.scaleX = scaleXZ;
   out.scaleY = scaleY;
   out.scaleZ = scaleXZ * (0.85 + h0 * 0.3);
-  // Generous inner rock core slightly smaller than visual base silhouette
-  out.collisionRadius = 3.2 * scaleXZ;
+  out.collisionRadius = 9.8 * scaleXZ;
+  out.topRadius = 5.2 * scaleXZ;
+  out.height = 42 * scaleY;
+  out.tintIndex = Math.floor(h2 * 4) % 4;
 }
 
-function computeArchPlacement(
+export function computeOutcropPlacement(
   chunkIx: number,
   chunkIz: number,
   index: number,
   chunkCenterX: number,
   chunkCenterZ: number,
+  clusterA: ClusterAnchor,
+  clusterB: ClusterAnchor,
   terrain: TerrainHeightField,
   out: PropPlacement,
 ): void {
-  const h0 = hashUnit(chunkIx, chunkIz, 100 + index * 11 + 1);
-  const h1 = hashUnit(chunkIx, chunkIz, 100 + index * 11 + 2);
-  const h2 = hashUnit(chunkIx, chunkIz, 100 + index * 11 + 3);
-  const h3 = hashUnit(chunkIx, chunkIz, 100 + index * 11 + 4);
-
-  // Skip some arches deterministically so canyon arches feel special rather than grid-like
-  if (h3 < 0.25) {
+  const h0 = hashUnit(chunkIx, chunkIz, 3100 + index * 11 + 1);
+  if (h0 < 0.16) {
     out.active = false;
     return;
   }
 
-  const half = TERRAIN_CHUNK_SIZE * 0.36;
-  const worldX = chunkCenterX + (h0 * 2 - 1) * half;
-  const worldZ = chunkCenterZ + (h1 * 2 - 1) * half;
+  const h1 = hashUnit(chunkIx, chunkIz, 3100 + index * 11 + 2);
+  const h2 = hashUnit(chunkIx, chunkIz, 3100 + index * 11 + 3);
+  const h3 = hashUnit(chunkIx, chunkIz, 3100 + index * 11 + 4);
+  const h4 = hashUnit(chunkIx, chunkIz, 3100 + index * 11 + 5);
 
-  if (isInSpawnClearing(worldX, worldZ) || terrain.isNearPoi(worldX, worldZ, 35)) {
+  let worldX: number;
+  let worldZ: number;
+  if (index < 6 && clusterA.active) {
+    const cluster = index < 4 || !clusterB.active ? clusterA : clusterB;
+    const angle = h1 * Math.PI * 2;
+    const dist = 48 + h2 * 96;
+    worldX = cluster.centerX + Math.cos(angle) * dist;
+    worldZ = cluster.centerZ + Math.sin(angle) * dist;
+  } else {
+    const half = TERRAIN_CHUNK_SIZE * 0.43;
+    worldX = chunkCenterX + (h1 * 2 - 1) * half;
+    worldZ = chunkCenterZ + (h2 * 2 - 1) * half;
+  }
+
+  if (
+    Math.abs(worldX - chunkCenterX) > TERRAIN_CHUNK_SIZE * 0.44 ||
+    Math.abs(worldZ - chunkCenterZ) > TERRAIN_CHUNK_SIZE * 0.44 ||
+    isInSpawnOrLaunchClearing(worldX, worldZ, 12) ||
+    terrain.isNearPoi(worldX, worldZ, 20)
+  ) {
     out.active = false;
     return;
   }
 
   const groundY = terrain.getHeight(worldX, worldZ);
-  const scale = 0.95 + h2 * 0.5;
+  const scaleXZ = 0.78 + h3 * 0.92;
+  const scaleY = 0.65 + h4 * 0.85;
 
   out.active = true;
   out.worldX = worldX;
-  out.worldY = groundY - 2.5;
+  out.worldY = groundY - 0.9;
   out.worldZ = worldZ;
-  out.yaw = h2 * Math.PI * 2; // Varied 360-degree orientations across the open desert
-  out.scaleX = scale;
-  out.scaleY = scale;
-  out.scaleZ = scale;
-  out.collisionRadius = 0; // Arches are open-span landmarks
-}
-
-function isInSpawnClearing(worldX: number, worldZ: number): boolean {
-  return worldX * worldX + worldZ * worldZ < 95 * 95;
-}
-
-function hashUnit(ix: number, iz: number, salt: number): number {
-  let h = Math.imul(ix, 374761393) ^ Math.imul(iz, 668265263) ^ Math.imul(salt, 1442695041);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  h = (h ^ (h >>> 16)) >>> 0;
-  return h / 4294967296;
+  out.yaw = h4 * Math.PI * 2;
+  out.tiltX = (h1 - 0.5) * 0.08;
+  out.tiltZ = (h2 - 0.5) * 0.08;
+  out.scaleX = scaleXZ;
+  out.scaleY = scaleY;
+  out.scaleZ = scaleXZ * (0.8 + h0 * 0.4);
+  out.collisionRadius = 4.6 * scaleXZ;
+  out.topRadius = 3.2 * scaleXZ;
+  out.height = 5.4 * scaleY;
+  out.tintIndex = Math.floor(h3 * 4) % 4;
 }

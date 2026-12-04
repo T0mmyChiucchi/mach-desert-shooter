@@ -3,14 +3,26 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /**
  * Merges temporary BufferGeometries into a single clean BufferGeometry and disposes intermediates.
+ * Preserves vertex `color` attributes when all input geometries define them.
  */
 export function mergePartsAndDispose(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const normalized: THREE.BufferGeometry[] = [];
+  let keepColors = parts.length > 0;
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].attributes.color === undefined) {
+      keepColors = false;
+      break;
+    }
+  }
+
   for (let i = 0; i < parts.length; i++) {
     const src = parts[i];
     const nonIndexed = src.index !== null ? src.toNonIndexed() : src.clone();
     if (nonIndexed.attributes.uv !== undefined) {
       nonIndexed.deleteAttribute('uv');
+    }
+    if (!keepColors && nonIndexed.attributes.color !== undefined) {
+      nonIndexed.deleteAttribute('color');
     }
     if (nonIndexed.attributes.normal === undefined) {
       nonIndexed.computeVertexNormals();
@@ -25,6 +37,19 @@ export function mergePartsAndDispose(parts: THREE.BufferGeometry[]): THREE.Buffe
   }
   merged.computeBoundingSphere();
   return merged;
+}
+
+/**
+ * Converts geometry to non-indexed flat-shaded triangles and computes normals.
+ */
+export function toFlatNonIndexedAndDispose(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  const flat = src.index !== null ? src.toNonIndexed() : src.clone();
+  src.dispose();
+  if (flat.attributes.uv !== undefined) {
+    flat.deleteAttribute('uv');
+  }
+  flat.computeVertexNormals();
+  return flat;
 }
 
 /**

@@ -5,10 +5,11 @@ import { clamp } from '../../domain/math/Vec3.ts';
 import type { TerrainHeightField } from '../../domain/world/TerrainHeightField.ts';
 import { disposeObjectTree } from './GeometryUtils.ts';
 import { ThrusterBeamRenderer } from './ThrusterBeamRenderer.ts';
+import { buildTrimaranPartGeometries } from './TrimaranMeshBuilder.ts';
 
 /**
- * Stylized low-poly desert hover-ship mesh with dynamic Mach 1-6 thruster beams,
- * ground proximity hover-shadow disc, and sonic shock-cone pulse.
+ * 3-pod trimaran desert Mach-interceptor hover-speeder renderer with dynamic Mach 1-6
+ * twin thruster beams, recessed nozzle glows, ground shadow disc, and sonic shock-cone pulse.
  */
 export class ShipRenderer {
   public readonly group = new THREE.Group();
@@ -17,95 +18,58 @@ export class ShipRenderer {
   private readonly shadowMat: THREE.MeshBasicMaterial;
   private readonly machCone: THREE.Mesh;
   private readonly machConeMat: THREE.MeshBasicMaterial;
-  private readonly hullMat: THREE.MeshStandardMaterial;
+  private readonly silverMat: THREE.MeshStandardMaterial;
+  private readonly darkMat: THREE.MeshStandardMaterial;
+  private readonly nozzleThroatMat: THREE.MeshBasicMaterial;
   private machPulse = 0;
   private burnoutFlare = 0;
 
   constructor(scene: THREE.Scene) {
     this.group.rotation.order = 'YXZ';
 
-    this.hullMat = new THREE.MeshStandardMaterial({
-      color: 0xe6e0d4,
+    this.silverMat = new THREE.MeshStandardMaterial({
+      color: 0xd4dae0,
       flatShading: true,
-      roughness: 0.45,
-      metalness: 0.35,
+      roughness: 0.3,
+      metalness: 0.56,
     });
-    const accentMat = new THREE.MeshStandardMaterial({
-      color: 0xd95f2b,
+    this.darkMat = new THREE.MeshStandardMaterial({
+      color: 0x262b33,
       flatShading: true,
-      roughness: 0.55,
-      metalness: 0.2,
+      roughness: 0.42,
+      metalness: 0.48,
+    });
+    const goldBandMat = new THREE.MeshStandardMaterial({
+      color: 0xffc629,
+      emissive: 0x4a2f00,
+      emissiveIntensity: 0.42,
+      flatShading: true,
+      roughness: 0.28,
+      metalness: 0.52,
     });
     const canopyMat = new THREE.MeshStandardMaterial({
-      color: 0x1b2733,
+      color: 0xdcfbff,
+      emissive: 0x62f2ff,
+      emissiveIntensity: 1.35,
       flatShading: true,
-      roughness: 0.2,
-      metalness: 0.85,
+      roughness: 0.14,
+      metalness: 0.72,
     });
-    const engineMat = new THREE.MeshStandardMaterial({
-      color: 0x3b3d42,
-      flatShading: true,
-      roughness: 0.6,
-      metalness: 0.55,
+    this.nozzleThroatMat = new THREE.MeshBasicMaterial({
+      color: 0x70ecff,
+      fog: false,
     });
 
-    // Main sleek needle fuselage pointing along -Z
-    const noseGeo = new THREE.ConeGeometry(0.9, 5.2, 6);
-    noseGeo.rotateX(-Math.PI / 2);
-    noseGeo.scale(1.15, 0.52, 1);
-    const nose = new THREE.Mesh(noseGeo, this.hullMat);
-    nose.position.set(0, 0, -1.6);
-    this.group.add(nose);
-
-    const rearBodyGeo = new THREE.BoxGeometry(1.75, 0.72, 2.6);
-    const rearBody = new THREE.Mesh(rearBodyGeo, this.hullMat);
-    rearBody.position.set(0, 0.05, 1.5);
-    this.group.add(rearBody);
-
-    // Cockpit canopy
-    const canopyGeo = new THREE.BoxGeometry(0.85, 0.48, 1.65);
-    const canopy = new THREE.Mesh(canopyGeo, canopyMat);
-    canopy.position.set(0, 0.42, -0.35);
-    canopy.rotation.x = 0.14;
-    this.group.add(canopy);
-
-    // Forward-swept wings + wingtip laser pods
-    const wingGeo = new THREE.BoxGeometry(2.15, 0.14, 1.35);
-    const leftWing = new THREE.Mesh(wingGeo, accentMat);
-    leftWing.position.set(-1.55, -0.05, 0.7);
-    leftWing.rotation.y = 0.32;
-    this.group.add(leftWing);
-
-    const rightWing = new THREE.Mesh(wingGeo.clone(), accentMat);
-    rightWing.position.set(1.55, -0.05, 0.7);
-    rightWing.rotation.y = -0.32;
-    this.group.add(rightWing);
-
-    const cannonGeo = new THREE.CylinderGeometry(0.14, 0.16, 2.2, 6);
-    cannonGeo.rotateX(Math.PI / 2);
-    const leftCannon = new THREE.Mesh(cannonGeo, engineMat);
-    leftCannon.position.set(-1.95, -0.15, -0.3);
-    this.group.add(leftCannon);
-
-    const rightCannon = new THREE.Mesh(cannonGeo.clone(), engineMat);
-    rightCannon.position.set(1.95, -0.15, -0.3);
-    this.group.add(rightCannon);
-
-    // Twin side engine pods
-    const podGeo = new THREE.CylinderGeometry(0.32, 0.38, 2.2, 6);
-    podGeo.rotateX(Math.PI / 2);
-    const leftPod = new THREE.Mesh(podGeo, engineMat);
-    leftPod.position.set(-0.92, 0.1, 1.85);
-    this.group.add(leftPod);
-
-    const rightPod = new THREE.Mesh(podGeo.clone(), engineMat);
-    rightPod.position.set(0.92, 0.1, 1.85);
-    this.group.add(rightPod);
+    const parts = buildTrimaranPartGeometries();
+    this.group.add(new THREE.Mesh(parts.silverGeo, this.silverMat));
+    this.group.add(new THREE.Mesh(parts.darkGeo, this.darkMat));
+    this.group.add(new THREE.Mesh(parts.goldGeo, goldBandMat));
+    this.group.add(new THREE.Mesh(parts.canopyGeo, canopyMat));
+    this.group.add(new THREE.Mesh(parts.throatGeo, this.nozzleThroatMat));
 
     this.thrusters = new ThrusterBeamRenderer(this.group);
 
-    // Sonic shock-cone pulse around hull
-    const coneGeo = new THREE.ConeGeometry(3.2, 6.2, 18, 1, true);
+    const coneGeo = new THREE.ConeGeometry(3.2, 6.4, 18, 1, true);
     coneGeo.rotateX(-Math.PI / 2);
     this.machConeMat = new THREE.MeshBasicMaterial({
       color: 0xdffbff,
@@ -120,17 +84,15 @@ export class ShipRenderer {
     this.machCone.visible = false;
     this.group.add(this.machCone);
 
-    // Lightweight hover ground shadow disc
-    const shadowGeo = new THREE.CircleGeometry(3.1, 14);
+    const shadowGeo = new THREE.CircleGeometry(3.3, 14);
     shadowGeo.rotateX(-Math.PI / 2);
-    const shadowMat = new THREE.MeshBasicMaterial({
-      color: 0x5e3418,
+    this.shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x5c361a,
       transparent: true,
       opacity: 0.34,
       depthWrite: false,
     });
-    this.shadowMat = shadowMat;
-    this.shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
+    this.shadowDisc = new THREE.Mesh(shadowGeo, this.shadowMat);
 
     scene.add(this.group);
     scene.add(this.shadowDisc);
@@ -168,14 +130,24 @@ export class ShipRenderer {
 
     this.thrusters.sync(ship, this.burnoutFlare, dt, elapsed);
 
-    // Invulnerability shield tint flicker
-    if (ship.invulnTimer > 0 && Math.floor(elapsed * 22) % 2 === 0) {
-      this.hullMat.emissive.setHex(0x4a2010);
+    if (ship.isBurnout || this.burnoutFlare > 0.25) {
+      this.nozzleThroatMat.color.setHex(0xff8e42);
+    } else if (ship.isBoosting && ship.machNumber >= 4.0) {
+      this.nozzleThroatMat.color.setHex(0xffe285);
+    } else if (ship.isBoosting && ship.machNumber >= 1.5) {
+      this.nozzleThroatMat.color.setHex(0xf475ff);
     } else {
-      this.hullMat.emissive.setHex(0x000000);
+      this.nozzleThroatMat.color.setHex(0x70ecff);
     }
 
-    // Sonic shock-cone expansion animation
+    if (ship.invulnTimer > 0 && Math.floor(elapsed * 22) % 2 === 0) {
+      this.silverMat.emissive.setHex(0x5c2410);
+      this.darkMat.emissive.setHex(0x3a1608);
+    } else {
+      this.silverMat.emissive.setHex(0x000000);
+      this.darkMat.emissive.setHex(0x000000);
+    }
+
     if (this.machPulse > 0) {
       this.machPulse = Math.max(0, this.machPulse - dt * 1.9);
       const t = 1 - this.machPulse;
@@ -187,10 +159,9 @@ export class ShipRenderer {
       this.machCone.visible = false;
     }
 
-    // Ground shadow directly beneath ship, fading gracefully during high dune air-time
     const groundY = terrain.getHeight(ship.position.x + originX, ship.position.z + originZ);
     const altitude = Math.max(0, ship.position.y - groundY);
-    const shadowScale = clamp(1.15 - altitude * 0.032, 0.35, 1.15);
+    const shadowScale = clamp(1.18 - altitude * 0.032, 0.36, 1.18);
     this.shadowDisc.position.set(ship.position.x, groundY + 0.18, ship.position.z);
     this.shadowDisc.scale.setScalar(shadowScale);
     this.shadowMat.opacity = clamp(0.36 - altitude * 0.014, 0.08, 0.36);
