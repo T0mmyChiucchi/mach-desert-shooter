@@ -82,6 +82,8 @@ interface ShiftableEntity {
   active: boolean;
   position: { x: number; z: number };
   prevPosition?: { x: number; z: number };
+  patrolAnchorX?: number;
+  patrolAnchorZ?: number;
 }
 
 function shiftPool(
@@ -98,6 +100,10 @@ function shiftPool(
     if (hasPrev && item.prevPosition !== undefined) {
       item.prevPosition.x -= dx;
       item.prevPosition.z -= dz;
+    }
+    if (item.patrolAnchorX !== undefined && item.patrolAnchorZ !== undefined) {
+      item.patrolAnchorX -= dx;
+      item.patrolAnchorZ -= dz;
     }
   }
 }

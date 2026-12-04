@@ -71,6 +71,16 @@ export class ChaseCameraRig {
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.52);
   }
 
+  public triggerWalkerDestroyShake(): void {
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+  }
+
+  public triggerStompShake(distanceMeters: number): void {
+    if (distanceMeters > 420) return;
+    const strength = clamp(1 - distanceMeters / 420, 0.15, 1) * 0.78;
+    this.shakeIntensity = Math.max(this.shakeIntensity, strength);
+  }
+
   public triggerBurnoutShake(): void {
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.24);
   }

@@ -1,26 +1,35 @@
 import type { EnemyUnit } from '../../domain/entities/EnemyUnit.ts';
+import { EnemyBehavior } from '../../domain/entities/Faction.ts';
 import { HOVER_SHIP_CONFIG, type HoverShip } from '../../domain/entities/HoverShip.ts';
+import type { CombatCalloutKind } from '../../domain/events/DomainEvents.ts';
 import type { Particle } from '../../domain/entities/Particle.ts';
 import type { Player } from '../../domain/entities/Player.ts';
 import type { Projectile } from '../../domain/entities/Projectile.ts';
-import { copyVec3 } from '../../domain/math/Vec3.ts';
 import { segmentSphereIntersect } from '../../domain/physics/CollisionMath.ts';
 import type { InputSnapshot } from '../../domain/ports/IInputPort.ts';
-import { createPropPlacement } from '../../domain/world/ChunkPropGenerator.ts';
+import { createPropPlacement } from '../../domain/world/ChunkPropTypes.ts';
 import { findCollidingRockProp } from '../../domain/world/RockCollision.ts';
 import type { TerrainHeightField } from '../../domain/world/TerrainHeightField.ts';
 import type { EventBus } from '../events/EventBus.ts';
 import type { FixedPool } from '../pools/FixedPool.ts';
+import { advanceBolt, testBoltEnemyHit } from './BoltCollision.ts';
 import { ParticleSystem } from './ParticleSystem.ts';
+import { applyPlayerDamage } from './PlayerDamage.ts';
 import { PlayerWeaponSystem } from './PlayerWeaponSystem.ts';
 
+const CALLOUT_BY_BEHAVIOR: Record<EnemyBehavior, CombatCalloutKind> = {
+  [EnemyBehavior.AirInterceptor]: 'FIGHTER DOWN',
+  [EnemyBehavior.GroundCrawler]: 'CRAWLER DOWN',
+  [EnemyBehavior.GiantWalker]: 'WALKER DOWN',
+};
+
 /**
- * Coordinates firing, swept projectile hit detection, hull/spire grazing collisions,
- * and particle bursts inside the fixed-timestep loop.
+ * Coordinates firing, swept projectile hit detection (including 2x critical hits on
+ * Giant Walker belly cores), hull/mesa grazing collisions, and particle bursts.
  */
 export class CombatSystem {
+  public readonly particleSystem = new ParticleSystem();
   private readonly weaponSystem = new PlayerWeaponSystem();
-  private readonly particleSystem = new ParticleSystem();
   private readonly scratchSpire = createPropPlacement();
 
   public reset(): void {
@@ -45,7 +54,7 @@ export class CombatSystem {
       this.weaponSystem.tryFireTwinLasers(ship, enemies, playerBolts, eventBus);
     }
 
-    this.stepPlayerBolts(dt, player, enemies, playerBolts, particles, eventBus);
+    this.stepPlayerBolts(dt, ship, player, enemies, playerBolts, particles, eventBus);
     this.stepEnemyBolts(dt, ship, enemyBolts, particles, eventBus);
     this.checkEnemyCollisions(ship, player, enemies, particles, eventBus);
     this.checkSpireGrazing(ship, particles, terrain, originX, originZ, eventBus);
@@ -54,6 +63,7 @@ export class CombatSystem {
 
   private stepPlayerBolts(
     dt: number,
+    ship: HoverShip,
     player: Player,
     enemies: FixedPool<EnemyUnit>,
     playerBolts: FixedPool<Projectile>,
@@ -68,42 +78,49 @@ export class CombatSystem {
         const enemy = enemies.items[j];
         if (!enemy.active) continue;
 
-        const hit = segmentSphereIntersect(
-          bolt.prevPosition.x,
-          bolt.prevPosition.y,
-          bolt.prevPosition.z,
-          bolt.position.x,
-          bolt.position.y,
-          bolt.position.z,
-          enemy.position.x,
-          enemy.position.y,
-          enemy.position.z,
-          enemy.hitRadius + bolt.radius,
-        );
-        if (!hit) continue;
+        const hitKind = testBoltEnemyHit(bolt, enemy);
+        if (hitKind === 0) continue;
 
+        const isCritical = hitKind === 2;
         bolt.active = false;
-        enemy.health -= bolt.damage;
+        const damageApplied = isCritical ? bolt.damage * 2 : bolt.damage;
+        enemy.health -= damageApplied;
+        if (isCritical) {
+          enemy.coreHitFlash = 1.0;
+        }
 
         if (enemy.health <= 0) {
-          this.destroyEnemy(enemy, player, particles, eventBus, 12);
+          const dx = enemy.position.x - ship.position.x;
+          const dz = enemy.position.z - ship.position.z;
+          const closeRange = dx * dx + dz * dz <= 88 * 88;
+          this.destroyEnemy(
+            enemy,
+            ship,
+            player,
+            particles,
+            eventBus,
+            enemy.behavior === EnemyBehavior.GiantWalker ? 24 : 12,
+            isCritical,
+            closeRange,
+          );
         } else {
           this.particleSystem.spawnBurst(
             particles,
             bolt.position.x,
             bolt.position.y,
             bolt.position.z,
-            3,
-            0xffd166,
-            28,
+            isCritical ? 6 : 3,
+            isCritical ? 0xffe478 : 0xffd166,
+            isCritical ? 42 : 28,
           );
           eventBus.emit({
             type: 'EnemyDamaged',
             behavior: enemy.behavior,
             faction: enemy.faction,
-            damage: bolt.damage,
+            damage: damageApplied,
             healthRemaining: enemy.health,
             maxHealth: enemy.maxHealth,
+            isCritical,
             x: enemy.position.x,
             y: enemy.position.y,
             z: enemy.position.z,
@@ -140,7 +157,14 @@ export class CombatSystem {
 
       if (hit) {
         bolt.active = false;
-        this.damagePlayer(ship, bolt.damage, 0.42, particles, eventBus);
+        applyPlayerDamage(
+          ship,
+          bolt.damage,
+          0.42,
+          particles,
+          this.particleSystem,
+          eventBus,
+        );
       }
     }
   }
@@ -159,11 +183,19 @@ export class CombatSystem {
       const dx = enemy.position.x - ship.position.x;
       const dy = enemy.position.y - ship.position.y;
       const dz = enemy.position.z - ship.position.z;
-      const combined = enemy.hitRadius + HOVER_SHIP_CONFIG.hullRadius;
 
+      if (enemy.behavior === EnemyBehavior.GiantWalker) {
+        // Allow skimming cleanly underneath the Walker's 22m-tall belly between its legs
+        if (Math.abs(dy) < 6.5 && dx * dx + dz * dz <= 13.5 * 13.5) {
+          applyPlayerDamage(ship, 20, 0.65, particles, this.particleSystem, eventBus);
+        }
+        continue;
+      }
+
+      const combined = enemy.hitRadius + HOVER_SHIP_CONFIG.hullRadius;
       if (dx * dx + dy * dy + dz * dz <= combined * combined) {
-        this.destroyEnemy(enemy, player, particles, eventBus, 12);
-        this.damagePlayer(ship, 24, 0.65, particles, eventBus);
+        this.destroyEnemy(enemy, ship, player, particles, eventBus, 12, false, true);
+        applyPlayerDamage(ship, 24, 0.65, particles, this.particleSystem, eventBus);
       }
     }
   }
@@ -210,15 +242,18 @@ export class CombatSystem {
     ship.velocity.x += pushX * 45;
     ship.velocity.z += pushZ * 45;
 
-    this.damagePlayer(ship, 8, 0.35, particles, eventBus);
+    applyPlayerDamage(ship, 8, 0.35, particles, this.particleSystem, eventBus);
   }
 
   private destroyEnemy(
     enemy: EnemyUnit,
+    ship: HoverShip,
     player: Player,
     particles: FixedPool<Particle>,
     eventBus: EventBus,
     shardCount: number,
+    wasCritical: boolean,
+    closeRange: boolean,
   ): void {
     enemy.active = false;
     player.score += enemy.scoreValue;
@@ -231,7 +266,7 @@ export class CombatSystem {
       enemy.position.z,
       shardCount,
       0xff7b29,
-      65,
+      enemy.behavior === EnemyBehavior.GiantWalker ? 92 : 65,
     );
 
     eventBus.emit({
@@ -239,53 +274,23 @@ export class CombatSystem {
       behavior: enemy.behavior,
       faction: enemy.faction,
       scoreAwarded: enemy.scoreValue,
+      wasCritical,
+      killerMach: ship.machNumber,
+      closeRange,
       x: enemy.position.x,
       y: enemy.position.y,
       z: enemy.position.z,
     });
-  }
-
-  private damagePlayer(
-    ship: HoverShip,
-    amount: number,
-    invulnDuration: number,
-    particles: FixedPool<Particle>,
-    eventBus: EventBus,
-  ): void {
-    if (ship.invulnTimer > 0 || ship.shield <= 0) return;
-
-    ship.shield = Math.max(0, ship.shield - amount);
-    ship.invulnTimer = invulnDuration;
-    ship.shieldRegenTimer = HOVER_SHIP_CONFIG.shieldRegenDelay;
-
-    this.particleSystem.spawnBurst(
-      particles,
-      ship.position.x,
-      ship.position.y,
-      ship.position.z,
-      5,
-      0x58e2ff,
-      36,
-    );
 
     eventBus.emit({
-      type: 'PlayerDamaged',
-      amount,
-      shieldRemaining: ship.shield,
+      type: 'CombatCallout',
+      kind: CALLOUT_BY_BEHAVIOR[enemy.behavior],
     });
-  }
-}
 
-function advanceBolt(bolt: Projectile, dt: number): boolean {
-  if (!bolt.active) return false;
-  copyVec3(bolt.prevPosition, bolt.position);
-  bolt.position.x += bolt.velocity.x * dt;
-  bolt.position.y += bolt.velocity.y * dt;
-  bolt.position.z += bolt.velocity.z * dt;
-  bolt.ttl -= dt;
-  if (bolt.ttl <= 0) {
-    bolt.active = false;
-    return false;
+    if (wasCritical || (closeRange && enemy.behavior === EnemyBehavior.GiantWalker)) {
+      eventBus.emit({ type: 'CombatCallout', kind: 'HARD KILL' });
+    } else if (ship.machNumber >= 1.0) {
+      eventBus.emit({ type: 'CombatCallout', kind: 'HIGH-SPEED INTERCEPT' });
+    }
   }
-  return true;
 }

@@ -1,4 +1,5 @@
-import type { EnemyUnit } from '../../domain/entities/EnemyUnit.ts';
+import { WALKER_CONFIG, type EnemyUnit } from '../../domain/entities/EnemyUnit.ts';
+import { EnemyBehavior } from '../../domain/entities/Faction.ts';
 import { HOVER_SHIP_CONFIG, type HoverShip } from '../../domain/entities/HoverShip.ts';
 import type { Projectile } from '../../domain/entities/Projectile.ts';
 import { clamp, copyVec3, createVec3 } from '../../domain/math/Vec3.ts';
@@ -7,12 +8,13 @@ import type { EventBus } from '../events/EventBus.ts';
 import type { FixedPool } from '../pools/FixedPool.ts';
 
 const PLAYER_BOLT_MUZZLE_SPEED = 580;
-const AIM_ASSIST_COS = 0.962; // ~15.8 deg forward reticle cone
-const AIM_ASSIST_MAX_STEER_RAD = 0.11; // ~6.3 deg magnetic pull
+const AIM_ASSIST_COS = 0.962;
+const AIM_ASSIST_MAX_STEER_RAD = 0.11;
 
 /**
  * Handles player twin-laser firing along the ship's true 3D forward aim vector
- * with full ship velocity inheritance and light magnetic reticle aim-assist.
+ * with full ship velocity inheritance and light magnetic reticle aim-assist
+ * (targeting Giant Walker belly weak-spot cores when locked on a Walker).
  */
 export class PlayerWeaponSystem {
   private readonly scratchDir = createVec3(0, 0, -1);
@@ -33,7 +35,6 @@ export class PlayerWeaponSystem {
     const cosRoll = Math.cos(ship.roll);
     const sinRoll = Math.sin(ship.roll);
 
-    // Exact 'YXZ' 3D ship basis vectors
     const fwdX = -sinYaw * cosPitch;
     const fwdY = sinPitch;
     const fwdZ = -cosYaw * cosPitch;
@@ -53,6 +54,8 @@ export class PlayerWeaponSystem {
     this.scratchDir.z = fwdZ;
 
     if (target !== null) {
+      const aimOffsetY =
+        target.behavior === EnemyBehavior.GiantWalker ? WALKER_CONFIG.bellyCoreOffsetY : 0;
       computeAimAssistDirection(
         ship.position.x + fwdX * 2,
         ship.position.y + fwdY * 2,
@@ -61,7 +64,7 @@ export class PlayerWeaponSystem {
         fwdY,
         fwdZ,
         target.position.x,
-        target.position.y,
+        target.position.y + aimOffsetY,
         target.position.z,
         target.velocity.x - ship.velocity.x,
         target.velocity.y - ship.velocity.y,
@@ -123,12 +126,16 @@ function findAimAssistTarget(
     const enemy = enemies.items[i];
     if (!enemy.active) continue;
 
+    const targetY =
+      enemy.position.y +
+      (enemy.behavior === EnemyBehavior.GiantWalker ? WALKER_CONFIG.bellyCoreOffsetY : 0);
     const dx = enemy.position.x - ship.position.x;
-    const dy = enemy.position.y - ship.position.y;
+    const dy = targetY - ship.position.y;
     const dz = enemy.position.z - ship.position.z;
     const distSq = dx * dx + dy * dy + dz * dz;
+    const maxDistSq = enemy.behavior === EnemyBehavior.GiantWalker ? 550 * 550 : 470 * 470;
 
-    if (distSq < 100 || distSq > 470 * 470) continue;
+    if (distSq < 100 || distSq > maxDistSq) continue;
 
     const dist = Math.sqrt(distSq);
     const dot = (dx * fwdX + dy * fwdY + dz * fwdZ) / dist;

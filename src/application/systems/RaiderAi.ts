@@ -1,10 +1,12 @@
 import { type EnemyUnit } from '../../domain/entities/EnemyUnit.ts';
 import type { HoverShip } from '../../domain/entities/HoverShip.ts';
+import type { Particle } from '../../domain/entities/Particle.ts';
 import type { Projectile } from '../../domain/entities/Projectile.ts';
 import { clamp, copyVec3, lerp, wrapAngle } from '../../domain/math/Vec3.ts';
 import type { TerrainHeightField } from '../../domain/world/TerrainHeightField.ts';
 import type { EventBus } from '../events/EventBus.ts';
 import type { FixedPool } from '../pools/FixedPool.ts';
+import type { ParticleSystem } from './ParticleSystem.ts';
 
 export type RaiderBehaviorStepFn = (
   enemy: EnemyUnit,
@@ -14,6 +16,8 @@ export type RaiderBehaviorStepFn = (
   originZ: number,
   dt: number,
   enemyBolts: FixedPool<Projectile>,
+  particles: FixedPool<Particle>,
+  particleSystem: ParticleSystem,
   eventBus: EventBus,
   rng: () => number,
 ) => void;
@@ -26,21 +30,33 @@ export function stepAirInterceptor(
   originZ: number,
   dt: number,
   enemyBolts: FixedPool<Projectile>,
+  _particles: FixedPool<Particle>,
+  _particleSystem: ParticleSystem,
   eventBus: EventBus,
   rng: () => number,
 ): void {
   const toShipX = ship.position.x - enemy.position.x;
   const toShipZ = ship.position.z - enemy.position.z;
-  const dist = Math.hypot(toShipX, toShipZ);
+  const distToShip = Math.hypot(toShipX, toShipZ);
+
+  // Orbit wave cluster anchor until player closes into combat range (~780 m)
+  const engaged = !enemy.isWaveTarget || distToShip <= 780;
+  const centerX = engaged ? ship.position.x : enemy.patrolAnchorX;
+  const centerZ = engaged ? ship.position.z : enemy.patrolAnchorZ;
+  const orbitRadius = engaged ? 85 : enemy.patrolRadius;
+
+  const toCenterX = centerX - enemy.position.x;
+  const toCenterZ = centerZ - enemy.position.z;
+  const distToCenter = Math.hypot(toCenterX, toCenterZ);
 
   let targetYawRate = Math.sin(enemy.age * 2.1 + enemy.phaseSeed) * 0.48;
-  if (dist > 145) {
-    const invD = 1 / dist;
+  if (distToCenter > (engaged ? 145 : orbitRadius * 0.9)) {
+    const invD = 1 / Math.max(1e-4, distToCenter);
     const flankSign = enemy.id % 2 === 0 ? 1 : -1;
-    const perpX = -toShipZ * invD * flankSign;
-    const perpZ = toShipX * invD * flankSign;
-    const aimX = toShipX + perpX * 85;
-    const aimZ = toShipZ + perpZ * 85;
+    const perpX = -toCenterZ * invD * flankSign;
+    const perpZ = toCenterX * invD * flankSign;
+    const aimX = toCenterX + perpX * orbitRadius;
+    const aimZ = toCenterZ + perpZ * orbitRadius;
     const desiredYaw = Math.atan2(-aimX, -aimZ);
     const yawDiff = wrapAngle(desiredYaw - enemy.yaw);
     targetYawRate += clamp(yawDiff * 1.4, -1.15, 1.15);
@@ -84,18 +100,28 @@ export function stepGroundCrawler(
   originZ: number,
   dt: number,
   enemyBolts: FixedPool<Projectile>,
+  _particles: FixedPool<Particle>,
+  _particleSystem: ParticleSystem,
   eventBus: EventBus,
   rng: () => number,
 ): void {
   const toShipX = ship.position.x - enemy.position.x;
   const toShipZ = ship.position.z - enemy.position.z;
-  const dist = Math.hypot(toShipX, toShipZ);
+  const distToShip = Math.hypot(toShipX, toShipZ);
+  const engaged = !enemy.isWaveTarget || distToShip <= 640;
 
   let steerRate = Math.sin(enemy.age * 1.3 + enemy.phaseSeed) * 0.25;
-  if (dist > 340) {
+  if (!engaged) {
+    const toAnchorX = enemy.patrolAnchorX - enemy.position.x;
+    const toAnchorZ = enemy.patrolAnchorZ - enemy.position.z;
+    if (toAnchorX * toAnchorX + toAnchorZ * toAnchorZ > enemy.patrolRadius * enemy.patrolRadius) {
+      const desiredYaw = Math.atan2(-toAnchorX, -toAnchorZ);
+      steerRate += clamp(wrapAngle(desiredYaw - enemy.yaw) * 0.8, -0.6, 0.6);
+    }
+  } else if (distToShip > 340) {
     const desiredYaw = Math.atan2(-toShipX, -toShipZ);
     steerRate += clamp(wrapAngle(desiredYaw - enemy.yaw) * 0.8, -0.55, 0.55);
-  } else if (dist < 95 && dist > 1) {
+  } else if (distToShip < 95 && distToShip > 1) {
     const awayYaw = Math.atan2(toShipX, toShipZ);
     steerRate += clamp(wrapAngle(awayYaw - enemy.yaw) * 0.9, -0.6, 0.6);
   }
@@ -150,7 +176,7 @@ function tryEnemyFire(
   const dist = Math.sqrt(distSq);
   const shipFwdX = -Math.sin(ship.yaw);
   const shipFwdZ = -Math.cos(ship.yaw);
-  const aheadDot = (-dx) * shipFwdX + (-dz) * shipFwdZ;
+  const aheadDot = -dx * shipFwdX + -dz * shipFwdZ;
   if (aheadDot < -0.1 * dist) {
     return;
   }

@@ -1,6 +1,8 @@
 import { GameState } from '../entities/Faction.ts';
-import type { MachTier } from '../events/DomainEvents.ts';
+import type { CombatCalloutKind, MachTier } from '../events/DomainEvents.ts';
 import { InputMode } from './IInputPort.ts';
+
+export type ThreatWarningType = 'STOMP' | null;
 
 export interface HudSnapshot {
   speedMps: number;
@@ -15,12 +17,26 @@ export interface HudSnapshot {
   isDrifting: boolean;
   isBurnout: boolean;
   isAirborne: boolean;
+  weaponReady: boolean;
+  weaponCooldownRatio: number;
   shield: number;
   maxShield: number;
   score: number;
+  bestScore: number;
   kills: number;
   peakMach: number;
   distanceKm: number;
+  waveNumber: number;
+  bestWave: number;
+  fightersRemaining: number;
+  crawlersRemaining: number;
+  walkersRemaining: number;
+  activeWarningType: ThreatWarningType;
+  warningCountdownSec: number;
+  warningDistanceMeters: number;
+  calloutSeq: number;
+  calloutText: string;
+  calloutKind: CombatCalloutKind | null;
   gameState: GameState;
   inputMode: InputMode;
   machFlash: number;
@@ -42,12 +58,26 @@ export function createHudSnapshot(): HudSnapshot {
     isDrifting: false,
     isBurnout: false,
     isAirborne: false,
+    weaponReady: true,
+    weaponCooldownRatio: 0,
     shield: 100,
     maxShield: 100,
     score: 0,
+    bestScore: 0,
     kills: 0,
     peakMach: 0,
     distanceKm: 0,
+    waveNumber: 1,
+    bestWave: 1,
+    fightersRemaining: 0,
+    crawlersRemaining: 0,
+    walkersRemaining: 0,
+    activeWarningType: null,
+    warningCountdownSec: 0,
+    warningDistanceMeters: 0,
+    calloutSeq: 0,
+    calloutText: '',
+    calloutKind: null,
     gameState: GameState.Menu,
     inputMode: InputMode.Desktop,
     machFlash: 0,

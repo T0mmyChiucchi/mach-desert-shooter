@@ -170,7 +170,7 @@ export class CombatVfxRenderer {
 
       if (e.behavior === EnemyBehavior.AirInterceptor) {
         this.airEnemyMesh.setMatrixAt(airCount++, SCRATCH_DUMMY.matrix);
-      } else {
+      } else if (e.behavior === EnemyBehavior.GroundCrawler) {
         this.groundEnemyMesh.setMatrixAt(groundCount++, SCRATCH_DUMMY.matrix);
       }
     }

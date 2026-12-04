@@ -24,6 +24,7 @@ import {
   type IInputPort,
   type InputSnapshot,
 } from '../domain/ports/IInputPort.ts';
+import type { BestRecords, IRecordStore } from '../domain/ports/IRecordStore.ts';
 import { TerrainHeightField } from '../domain/world/TerrainHeightField.ts';
 import { EventBus } from './events/EventBus.ts';
 import { FixedPool } from './pools/FixedPool.ts';
@@ -31,15 +32,21 @@ import { GameStateMachine } from './state/GameState.ts';
 import { CombatSystem } from './systems/CombatSystem.ts';
 import { EnemySystem } from './systems/EnemySystem.ts';
 import { HudSnapshotTracker } from './systems/HudSnapshotTracker.ts';
+import { WaveSystem } from './systems/WaveSystem.ts';
 import { FloatingOrigin } from './world/FloatingOrigin.ts';
 
 export const FIXED_DT = 1 / 60;
 const MAX_FRAME_DT = 0.05;
 const MAX_SUBSTEPS = 4;
 
+const NOOP_RECORD_STORE: IRecordStore = {
+  loadBestRecords: (): BestRecords => ({ bestWave: 1, bestScore: 0 }),
+  saveBestRecords: () => {},
+};
+
 /**
- * Fixed-timestep 60 Hz simulation core. Owns pools, world state, floating origin,
- * and discrete EventBus without any Three.js or DOM dependencies.
+ * Fixed-timestep 60 Hz simulation core. Owns pools, world state, wave director,
+ * floating origin, and discrete EventBus without any Three.js or DOM dependencies.
  */
 export class Simulation {
   public readonly terrain = new TerrainHeightField();
@@ -54,15 +61,16 @@ export class Simulation {
   private readonly shipState: MutableHoverShip;
   private readonly mutableVehicles: MutableHoverShip[];
 
-  public readonly enemies = new FixedPool<EnemyUnit>(24, (i) => createEnemySlot(i));
+  public readonly enemies = new FixedPool<EnemyUnit>(48, (i) => createEnemySlot(i));
   public readonly playerBolts = new FixedPool<Projectile>(64, () =>
     createProjectileSlot(ProjectileOwner.Player),
   );
-  public readonly enemyBolts = new FixedPool<Projectile>(48, () =>
+  public readonly enemyBolts = new FixedPool<Projectile>(56, () =>
     createProjectileSlot(ProjectileOwner.Enemy),
   );
-  public readonly particles = new FixedPool<Particle>(120, () => createParticleSlot());
+  public readonly particles = new FixedPool<Particle>(140, () => createParticleSlot());
 
+  public readonly waveSystem: WaveSystem;
   private readonly enemySystem = new EnemySystem();
   private readonly combatSystem = new CombatSystem();
   private readonly hudTracker = new HudSnapshotTracker(this.eventBus);
@@ -74,7 +82,8 @@ export class Simulation {
   private accumulator = 0;
   private menuCruiseTime = 0;
 
-  constructor() {
+  constructor(recordStore: IRecordStore = NOOP_RECORD_STORE) {
+    this.waveSystem = new WaveSystem(recordStore);
     const startGroundY = this.terrain.getHeight(0, 0);
     this.shipState = createHoverShip(startGroundY);
     this.ship = this.shipState;
@@ -88,12 +97,13 @@ export class Simulation {
     if (this.stateMachine.getState() !== GameState.Playing) {
       this.stateMachine.transition(GameState.Playing);
     }
-    this.enemySystem.seedInitialWave(
+    this.waveSystem.startWaveOne(
       this.ship,
       this.enemies,
       this.terrain,
       this.floatingOrigin.originX,
       this.floatingOrigin.originZ,
+      this.eventBus,
     );
     this.hudTracker.reset();
   }
@@ -154,6 +164,8 @@ export class Simulation {
       dt,
       this.player,
       this.ship,
+      this.enemies,
+      this.waveSystem,
       this.stateMachine,
       inputPort.getInputMode(),
       hudPresenter,
@@ -190,7 +202,6 @@ export class Simulation {
       return;
     }
 
-    // Active gameplay step
     const activeShip = this.getActiveVehicle();
     if (activeShip === null) return;
 
@@ -236,6 +247,8 @@ export class Simulation {
       activeShip,
       this.enemies,
       this.enemyBolts,
+      this.particles,
+      this.combatSystem.particleSystem,
       this.terrain,
       this.floatingOrigin.originX,
       this.floatingOrigin.originZ,
@@ -258,9 +271,30 @@ export class Simulation {
     );
 
     if (activeShip.shield <= 0) {
+      this.waveSystem.update(
+        dt,
+        activeShip,
+        this.player,
+        this.enemies,
+        this.terrain,
+        this.floatingOrigin.originX,
+        this.floatingOrigin.originZ,
+        this.eventBus,
+      );
       this.stateMachine.transition(GameState.GameOver);
       return;
     }
+
+    this.waveSystem.update(
+      dt,
+      activeShip,
+      this.player,
+      this.enemies,
+      this.terrain,
+      this.floatingOrigin.originX,
+      this.floatingOrigin.originZ,
+      this.eventBus,
+    );
 
     this.floatingOrigin.maybeShift(
       activeShip,
@@ -292,6 +326,7 @@ export class Simulation {
     this.particles.resetAll();
     this.enemySystem.reset();
     this.combatSystem.reset();
+    this.waveSystem.reset(this.shipState, this.player);
     this.accumulator = 0;
   }
 }
