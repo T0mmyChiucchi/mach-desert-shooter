@@ -23,6 +23,17 @@ export type DomainEvent =
       readonly originZ: number;
     }
   | {
+      readonly type: 'EnemyDamaged';
+      readonly behavior: EnemyBehavior;
+      readonly faction: Faction;
+      readonly damage: number;
+      readonly healthRemaining: number;
+      readonly maxHealth: number;
+      readonly x: number;
+      readonly y: number;
+      readonly z: number;
+    }
+  | {
       readonly type: 'EnemyDestroyed';
       readonly behavior: EnemyBehavior;
       readonly faction: Faction;

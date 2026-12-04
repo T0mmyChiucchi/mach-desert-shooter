@@ -7,6 +7,7 @@ import { PoiLandmarkManager } from './PoiLandmarkManager.ts';
 import { PropInstanceManager } from './PropInstanceManager.ts';
 import { ShipRenderer } from './ShipRenderer.ts';
 import { ShockwaveRingManager } from './ShockwaveRingManager.ts';
+import { SmokePlumeRenderer } from './SmokePlumeRenderer.ts';
 import { SpeedEffectsRenderer } from './SpeedEffectsRenderer.ts';
 import { TerrainChunkManager } from './TerrainChunkManager.ts';
 
@@ -23,6 +24,7 @@ export class WorldRenderer {
   private readonly shockwaveRings: ShockwaveRingManager;
   private readonly speedEffects: SpeedEffectsRenderer;
   private readonly combatRenderer: CombatVfxRenderer;
+  private readonly smokePlumes: SmokePlumeRenderer;
   private readonly cameraRig = new ChaseCameraRig();
   private readonly unsubscribes: Array<() => void> = [];
 
@@ -46,6 +48,7 @@ export class WorldRenderer {
       sim.enemies.items.length,
       sim.particles.items.length,
     );
+    this.smokePlumes = new SmokePlumeRenderer(this.sceneSetup.scene);
 
     this.unsubscribes.push(
       sim.eventBus.on('FloatingOriginShifted', (ev) => {
@@ -53,6 +56,25 @@ export class WorldRenderer {
         this.terrainChunks.updateOrigin(ev.originX, ev.originZ);
         this.poiLandmarks.updateOrigin(ev.originX, ev.originZ);
         this.propManager.markDirty();
+        this.smokePlumes.shiftOrigin(ev.dx, ev.dz);
+      }),
+    );
+
+    this.unsubscribes.push(
+      sim.eventBus.on('EnemyDestroyed', (ev) => {
+        this.smokePlumes.triggerWreckPlume(ev.x, ev.y, ev.z, ev.behavior);
+      }),
+    );
+
+    this.unsubscribes.push(
+      sim.eventBus.on('EnemyDamaged', (ev) => {
+        this.smokePlumes.triggerDamageSmoke(
+          ev.x,
+          ev.y,
+          ev.z,
+          ev.healthRemaining,
+          ev.maxHealth,
+        );
       }),
     );
 
@@ -82,6 +104,7 @@ export class WorldRenderer {
         if (ev.next === GameState.Playing && ev.previous !== GameState.Paused) {
           this.cameraRig.reset();
           this.speedEffects.reset();
+          this.smokePlumes.reset();
           this.terrainChunks.invalidate();
           this.poiLandmarks.updateOrigin(
             sim.floatingOrigin.originX,
@@ -91,6 +114,7 @@ export class WorldRenderer {
         } else if (ev.next === GameState.Menu) {
           this.cameraRig.reset();
           this.speedEffects.reset();
+          this.smokePlumes.reset();
           this.terrainChunks.invalidate();
           this.propManager.markDirty();
         }
@@ -127,6 +151,7 @@ export class WorldRenderer {
       sim.enemies.items,
       sim.particles.items,
     );
+    this.smokePlumes.update(dt, sim.terrain, originX, originZ);
 
     // Drift-aware dynamic chase camera, speed streaks, shockwaves & horizon roll
     this.cameraRig.update(
@@ -160,6 +185,7 @@ export class WorldRenderer {
     this.shockwaveRings.dispose();
     this.speedEffects.dispose();
     this.combatRenderer.dispose();
+    this.smokePlumes.dispose();
     this.sceneSetup.dispose();
   }
 }

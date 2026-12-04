@@ -4,6 +4,10 @@ import { clamp, lerp, smoothstep } from '../../domain/math/Vec3.ts';
 
 const PLUME_LEN = 2.2;
 const CORE_LEN = 1.95;
+const POD_SPREAD_BASE = 1.62;
+const POD_Y = 0.04;
+const POD_NOZZLE_Z = 2.74;
+const CENTER_NOZZLE_Z = 2.86;
 
 const COLOR_COMBAT = new THREE.Color(0xffa43c);
 const COLOR_BURNOUT = new THREE.Color(0xff6b28);
@@ -81,15 +85,15 @@ export class ThrusterBeamRenderer {
     outerGeo.translate(0, 0, PLUME_LEN * 0.5);
 
     this.leftOuterPlume = new THREE.Mesh(outerGeo, this.outerPlumeMat);
-    this.leftOuterPlume.position.set(-0.92, 0.1, 2.95);
+    this.leftOuterPlume.position.set(-POD_SPREAD_BASE, POD_Y, POD_NOZZLE_Z);
     shipGroup.add(this.leftOuterPlume);
 
     this.rightOuterPlume = new THREE.Mesh(outerGeo.clone(), this.outerPlumeMat);
-    this.rightOuterPlume.position.set(0.92, 0.1, 2.95);
+    this.rightOuterPlume.position.set(POD_SPREAD_BASE, POD_Y, POD_NOZZLE_Z);
     shipGroup.add(this.rightOuterPlume);
 
     this.centerOuterPlume = new THREE.Mesh(outerGeo.clone(), this.outerPlumeMat);
-    this.centerOuterPlume.position.set(0, 0.05, 2.8);
+    this.centerOuterPlume.position.set(0, POD_Y, CENTER_NOZZLE_Z);
     shipGroup.add(this.centerOuterPlume);
 
     this.corePlumeMat = new THREE.MeshBasicMaterial({
@@ -105,15 +109,15 @@ export class ThrusterBeamRenderer {
     coreGeo.translate(0, 0, CORE_LEN * 0.5);
 
     this.leftCorePlume = new THREE.Mesh(coreGeo, this.corePlumeMat);
-    this.leftCorePlume.position.set(-0.92, 0.1, 2.95);
+    this.leftCorePlume.position.set(-POD_SPREAD_BASE, POD_Y, POD_NOZZLE_Z);
     shipGroup.add(this.leftCorePlume);
 
     this.rightCorePlume = new THREE.Mesh(coreGeo.clone(), this.corePlumeMat);
-    this.rightCorePlume.position.set(0.92, 0.1, 2.95);
+    this.rightCorePlume.position.set(POD_SPREAD_BASE, POD_Y, POD_NOZZLE_Z);
     shipGroup.add(this.rightCorePlume);
 
     this.centerCorePlume = new THREE.Mesh(coreGeo.clone(), this.corePlumeMat);
-    this.centerCorePlume.position.set(0, 0.05, 2.8);
+    this.centerCorePlume.position.set(0, POD_Y, CENTER_NOZZLE_Z);
     shipGroup.add(this.centerCorePlume);
   }
 
@@ -146,16 +150,16 @@ export class ThrusterBeamRenderer {
     const outerLen = lerp(combatLen, boostLen, boostEnv) * burnoutBoost * flicker;
     const outerRad = lerp(combatRad, boostRad, boostEnv) * (ship.isBurnout ? 1.25 : 1);
 
-    // Outward twin-beam wedge flare at Mach 4-6 reaching toward viewport bottom
-    const podSpread = 0.92 + boostEnv * m46 * 0.18;
+    // Outward twin-beam wedge flare at Mach 4-6 kept rooted inside nacelle nozzles
+    const podSpread = POD_SPREAD_BASE + boostEnv * m46 * 0.06;
     this.leftOuterPlume.position.x = -podSpread;
     this.rightOuterPlume.position.x = podSpread;
-    this.leftOuterPlume.rotation.y = -boostEnv * m46 * 0.04;
-    this.rightOuterPlume.rotation.y = boostEnv * m46 * 0.04;
+    this.leftOuterPlume.rotation.y = -boostEnv * m46 * 0.055;
+    this.rightOuterPlume.rotation.y = boostEnv * m46 * 0.055;
 
     this.leftOuterPlume.scale.set(outerRad, outerRad, outerLen);
     this.rightOuterPlume.scale.set(outerRad, outerRad, outerLen);
-    this.centerOuterPlume.scale.set(outerRad * 0.9, outerRad * 0.9, outerLen * 0.88);
+    this.centerOuterPlume.scale.set(outerRad * 0.55, outerRad * 0.55, outerLen * 0.62);
 
     const coreLen = outerLen * lerp(0.58, 0.82, boostEnv);
     const coreRad = outerRad * lerp(0.62, 0.88, boostEnv);
@@ -166,7 +170,7 @@ export class ThrusterBeamRenderer {
 
     this.leftCorePlume.scale.set(coreRad, coreRad, coreLen);
     this.rightCorePlume.scale.set(coreRad, coreRad, coreLen);
-    this.centerCorePlume.scale.set(coreRad * 0.88, coreRad * 0.88, coreLen * 0.84);
+    this.centerCorePlume.scale.set(coreRad * 0.52, coreRad * 0.52, coreLen * 0.58);
 
     this.applyTierColors(ship, mach, combatNorm, boostEnv, m46, burnoutFlare);
 
