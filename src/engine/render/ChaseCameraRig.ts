@@ -1,33 +1,33 @@
 import * as THREE from 'three';
 import { GameState } from '../../domain/entities/Faction.ts';
 import { HOVER_SHIP_CONFIG, type HoverShip } from '../../domain/entities/HoverShip.ts';
+import type { MachBreakTier } from '../../domain/events/DomainEvents.ts';
 import { clamp, lerp, smoothstep } from '../../domain/math/Vec3.ts';
 import type { TerrainHeightField } from '../../domain/world/TerrainHeightField.ts';
 
 const SCRATCH_SPRING = { value: 0, velocity: 0 };
 
 /**
- * Critically damped speed- and drift-aware chase camera rig.
- * Pulls tight behind the craft at 0 m/s hover for gunship aiming, pulls back and widens FOV
- * toward boost, swings smoothly toward the outside of broadside drifts, and adds subtle
- * horizon roll proportional to lateral G-force.
+ * Critically damped speed- and drift-aware chase camera rig using velocity-invariant
+ * ship-relative offset springs so high-Mach flight (2,060+ m/s) has zero spring lag.
+ * Widens FOV smoothly up to ~116 deg at Mach 6 and pulls back/lower for tunnel-vision framing.
  */
 export class ChaseCameraRig {
   private initialized = false;
-  private currentFov = 60;
+  private currentFov = 62;
   private shakeIntensity = 0;
   private fovKick = 0;
 
-  private camPosX = 0;
-  private camPosY = 0;
-  private camPosZ = 0;
+  private camOffsetX = 0;
+  private camOffsetY = 0;
+  private camOffsetZ = 0;
   private camVelX = 0;
   private camVelY = 0;
   private camVelZ = 0;
 
-  private lookX = 0;
-  private lookY = 0;
-  private lookZ = 0;
+  private lookOffsetX = 0;
+  private lookOffsetY = 0;
+  private lookOffsetZ = 0;
   private lookVelX = 0;
   private lookVelY = 0;
   private lookVelZ = 0;
@@ -46,6 +46,9 @@ export class ChaseCameraRig {
 
   public reset(): void {
     this.initialized = false;
+    this.currentFov = 62;
+    this.shakeIntensity = 0;
+    this.fovKick = 0;
     this.camVelX = 0;
     this.camVelY = 0;
     this.camVelZ = 0;
@@ -58,9 +61,10 @@ export class ChaseCameraRig {
     this.horizonRollVel = 0;
   }
 
-  public triggerMachKick(): void {
-    this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
-    this.fovKick = 3.8;
+  public triggerMachKick(tier: MachBreakTier = 1): void {
+    const tierScale = 0.72 + (tier - 1) * 0.14;
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.5 * tierScale);
+    this.fovKick = Math.max(this.fovKick, 2.5 + tier * 0.35);
   }
 
   public triggerDamageShake(): void {
@@ -72,10 +76,6 @@ export class ChaseCameraRig {
   }
 
   public shiftOrigin(camera: THREE.PerspectiveCamera, dx: number, dz: number): void {
-    this.camPosX -= dx;
-    this.camPosZ -= dz;
-    this.lookX -= dx;
-    this.lookZ -= dz;
     camera.position.x -= dx;
     camera.position.z -= dz;
   }
@@ -105,30 +105,35 @@ export class ChaseCameraRig {
     this.prevShipVx = ship.velocity.x;
     this.prevShipVz = ship.velocity.z;
 
-    let targetCamX: number;
-    let targetCamY: number;
-    let targetCamZ: number;
-    let targetLookX: number;
-    let targetLookY: number;
-    let targetLookZ: number;
+    let targetCamOffX: number;
+    let targetCamOffY: number;
+    let targetCamOffZ: number;
+    let targetLookOffX: number;
+    let targetLookOffY: number;
+    let targetLookOffZ: number;
     let targetFov: number;
     let targetHorizonRoll = 0;
 
     if (state === GameState.Menu) {
       const orbitOffset = Math.sin(elapsed * 0.25) * 4.5;
-      targetCamX = ship.position.x - fwdX * 14.5 + rightX * orbitOffset;
-      targetCamY = ship.position.y + 5.2;
-      targetCamZ = ship.position.z - fwdZ * 14.5 + rightZ * orbitOffset;
-      targetLookX = ship.position.x + fwdX * 18;
-      targetLookY = ship.position.y + 1.2;
-      targetLookZ = ship.position.z + fwdZ * 18;
+      targetCamOffX = -fwdX * 14.5 + rightX * orbitOffset;
+      targetCamOffY = 5.2;
+      targetCamOffZ = -fwdZ * 14.5 + rightZ * orbitOffset;
+      targetLookOffX = fwdX * 18;
+      targetLookOffY = 1.2;
+      targetLookOffZ = fwdZ * 18;
       targetFov = 68;
       this.chaseDirX = fwdX;
       this.chaseDirZ = fwdZ;
     } else {
       const cruiseNorm = smoothstep(0, HOVER_SHIP_CONFIG.cruiseSpeed, ship.speed);
-      const boostNorm = smoothstep(
+      const mach1Norm = smoothstep(
         HOVER_SHIP_CONFIG.cruiseSpeed,
+        HOVER_SHIP_CONFIG.combatRefSpeed,
+        ship.speed,
+      );
+      const hyperMachNorm = smoothstep(
+        HOVER_SHIP_CONFIG.combatRefSpeed,
         HOVER_SHIP_CONFIG.machBoostMaxSpeed,
         ship.speed,
       );
@@ -159,7 +164,7 @@ export class ChaseCameraRig {
         this.chaseVelX = 0;
         this.chaseVelZ = 0;
       } else {
-        const dirOmega = ship.isDrifting ? 6.8 : 9.2;
+        const dirOmega = ship.isDrifting ? 6.8 : 9.6;
         stepSpring(this.chaseDirX, desiredDirX, this.chaseVelX, dirOmega, dt);
         this.chaseDirX = SCRATCH_SPRING.value;
         this.chaseVelX = SCRATCH_SPRING.velocity;
@@ -177,61 +182,68 @@ export class ChaseCameraRig {
 
       const slipReveal = clamp(Math.abs(ship.slipAngleRad) / 1.1, 0, 1);
       const followBack =
-        lerp(9.0, 12.8, cruiseNorm) +
-        lerp(0, 3.6, boostNorm) +
+        lerp(9.2, 12.8, cruiseNorm) +
+        lerp(0, 2.4, mach1Norm) +
+        lerp(0, 3.6, hyperMachNorm) +
         slipReveal * 1.4;
       const followUp =
-        lerp(2.9, 4.0, cruiseNorm) + lerp(0, 1.0, boostNorm);
+        lerp(2.9, 3.9, cruiseNorm) +
+        lerp(0, 0.35, mach1Norm) -
+        lerp(0, 1.2, hyperMachNorm);
 
-      targetCamX = ship.position.x - this.chaseDirX * followBack;
-      targetCamY = ship.position.y + followUp;
-      targetCamZ = ship.position.z - this.chaseDirZ * followBack;
+      targetCamOffX = -this.chaseDirX * followBack;
+      targetCamOffY = followUp;
+      targetCamOffZ = -this.chaseDirZ * followBack;
 
-      const lookAhead = lerp(30, 24, boostNorm);
-      targetLookX = ship.position.x + fwdX * lookAhead;
-      targetLookY = ship.position.y + 1.2 + ship.pitch * 9;
-      targetLookZ = ship.position.z + fwdZ * lookAhead;
+      const lookAhead = lerp(30, 24, mach1Norm) + hyperMachNorm * 14;
+      targetLookOffX = fwdX * lookAhead;
+      targetLookOffY = lerp(1.2, 0.72, hyperMachNorm) + ship.pitch * 9;
+      targetLookOffZ = fwdZ * lookAhead;
 
       this.fovKick = Math.max(0, this.fovKick - dt * 5.2);
-      targetFov = lerp(60, 73, cruiseNorm) + lerp(0, 23, boostNorm) + this.fovKick;
+      targetFov =
+        lerp(62, 68, cruiseNorm) +
+        lerp(0, 14, mach1Norm) +
+        lerp(0, 34, hyperMachNorm) +
+        this.fovKick;
 
-      targetHorizonRoll = clamp(-latAccel / 220 + ship.bankRoll * 0.08, -0.14, 0.14);
+      targetHorizonRoll = clamp(-latAccel / 240 + ship.bankRoll * 0.08, -0.14, 0.14);
     }
 
     if (!this.initialized) {
       this.initialized = true;
-      this.camPosX = targetCamX;
-      this.camPosY = targetCamY;
-      this.camPosZ = targetCamZ;
-      this.lookX = targetLookX;
-      this.lookY = targetLookY;
-      this.lookZ = targetLookZ;
+      this.camOffsetX = targetCamOffX;
+      this.camOffsetY = targetCamOffY;
+      this.camOffsetZ = targetCamOffZ;
+      this.lookOffsetX = targetLookOffX;
+      this.lookOffsetY = targetLookOffY;
+      this.lookOffsetZ = targetLookOffZ;
       this.horizonRoll = targetHorizonRoll;
     } else {
-      const posOmega = state === GameState.Menu ? 10 : lerp(16, 12.5, smoothstep(20, 260, ship.speed));
-      stepSpring(this.camPosX, targetCamX, this.camVelX, posOmega, dt);
-      this.camPosX = SCRATCH_SPRING.value;
+      const posOmega = state === GameState.Menu ? 10 : lerp(15, 11.5, smoothstep(20, 400, ship.speed));
+      stepSpring(this.camOffsetX, targetCamOffX, this.camVelX, posOmega, dt);
+      this.camOffsetX = SCRATCH_SPRING.value;
       this.camVelX = SCRATCH_SPRING.velocity;
 
-      stepSpring(this.camPosY, targetCamY, this.camVelY, posOmega, dt);
-      this.camPosY = SCRATCH_SPRING.value;
+      stepSpring(this.camOffsetY, targetCamOffY, this.camVelY, posOmega, dt);
+      this.camOffsetY = SCRATCH_SPRING.value;
       this.camVelY = SCRATCH_SPRING.velocity;
 
-      stepSpring(this.camPosZ, targetCamZ, this.camVelZ, posOmega, dt);
-      this.camPosZ = SCRATCH_SPRING.value;
+      stepSpring(this.camOffsetZ, targetCamOffZ, this.camVelZ, posOmega, dt);
+      this.camOffsetZ = SCRATCH_SPRING.value;
       this.camVelZ = SCRATCH_SPRING.velocity;
 
-      const lookOmega = state === GameState.Menu ? 12 : 19;
-      stepSpring(this.lookX, targetLookX, this.lookVelX, lookOmega, dt);
-      this.lookX = SCRATCH_SPRING.value;
+      const lookOmega = state === GameState.Menu ? 12 : 18;
+      stepSpring(this.lookOffsetX, targetLookOffX, this.lookVelX, lookOmega, dt);
+      this.lookOffsetX = SCRATCH_SPRING.value;
       this.lookVelX = SCRATCH_SPRING.velocity;
 
-      stepSpring(this.lookY, targetLookY, this.lookVelY, lookOmega, dt);
-      this.lookY = SCRATCH_SPRING.value;
+      stepSpring(this.lookOffsetY, targetLookOffY, this.lookVelY, lookOmega, dt);
+      this.lookOffsetY = SCRATCH_SPRING.value;
       this.lookVelY = SCRATCH_SPRING.velocity;
 
-      stepSpring(this.lookZ, targetLookZ, this.lookVelZ, lookOmega, dt);
-      this.lookZ = SCRATCH_SPRING.value;
+      stepSpring(this.lookOffsetZ, targetLookOffZ, this.lookVelZ, lookOmega, dt);
+      this.lookOffsetZ = SCRATCH_SPRING.value;
       this.lookVelZ = SCRATCH_SPRING.velocity;
 
       stepSpring(this.horizonRoll, targetHorizonRoll, this.horizonRollVel, 10.5, dt);
@@ -239,15 +251,20 @@ export class ChaseCameraRig {
       this.horizonRollVel = SCRATCH_SPRING.velocity;
     }
 
+    const camPosX = ship.position.x + this.camOffsetX;
+    let camPosY = ship.position.y + this.camOffsetY;
+    const camPosZ = ship.position.z + this.camOffsetZ;
+
     // Prevent camera clipping beneath dune crests
-    const camGround = terrain.getHeight(this.camPosX + originX, this.camPosZ + originZ);
+    const camGround = terrain.getHeight(camPosX + originX, camPosZ + originZ);
     const minCamY = camGround + 1.5;
-    if (this.camPosY < minCamY) {
-      this.camPosY = minCamY;
+    if (camPosY < minCamY) {
+      camPosY = minCamY;
+      this.camOffsetY = camPosY - ship.position.y;
       if (this.camVelY < 0) this.camVelY = 0;
     }
 
-    camera.position.set(this.camPosX, this.camPosY, this.camPosZ);
+    camera.position.set(camPosX, camPosY, camPosZ);
 
     if (this.shakeIntensity > 0.001) {
       const shakeMag = this.shakeIntensity * 0.45;
@@ -262,7 +279,11 @@ export class ChaseCameraRig {
       camera.updateProjectionMatrix();
     }
 
-    this.scratchLook.set(this.lookX, this.lookY, this.lookZ);
+    this.scratchLook.set(
+      ship.position.x + this.lookOffsetX,
+      ship.position.y + this.lookOffsetY,
+      ship.position.z + this.lookOffsetZ,
+    );
     camera.up.set(0, 1, 0);
     camera.lookAt(this.scratchLook);
     if (Math.abs(this.horizonRoll) > 1e-4) {

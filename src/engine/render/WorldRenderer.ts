@@ -6,6 +6,8 @@ import { DesertSceneSetup } from './DesertSceneSetup.ts';
 import { PoiLandmarkManager } from './PoiLandmarkManager.ts';
 import { PropInstanceManager } from './PropInstanceManager.ts';
 import { ShipRenderer } from './ShipRenderer.ts';
+import { ShockwaveRingManager } from './ShockwaveRingManager.ts';
+import { SpeedEffectsRenderer } from './SpeedEffectsRenderer.ts';
 import { TerrainChunkManager } from './TerrainChunkManager.ts';
 
 /**
@@ -18,6 +20,8 @@ export class WorldRenderer {
   private readonly propManager: PropInstanceManager;
   private readonly poiLandmarks: PoiLandmarkManager;
   private readonly shipRenderer: ShipRenderer;
+  private readonly shockwaveRings: ShockwaveRingManager;
+  private readonly speedEffects: SpeedEffectsRenderer;
   private readonly combatRenderer: CombatVfxRenderer;
   private readonly cameraRig = new ChaseCameraRig();
   private readonly unsubscribes: Array<() => void> = [];
@@ -33,6 +37,8 @@ export class WorldRenderer {
       sim.terrain.getPoiRegistry(),
     );
     this.shipRenderer = new ShipRenderer(this.sceneSetup.scene);
+    this.shockwaveRings = new ShockwaveRingManager(this.sceneSetup.scene);
+    this.speedEffects = new SpeedEffectsRenderer(this.sceneSetup.scene);
     this.combatRenderer = new CombatVfxRenderer(
       this.sceneSetup.scene,
       sim.playerBolts.items.length,
@@ -51,9 +57,10 @@ export class WorldRenderer {
     );
 
     this.unsubscribes.push(
-      sim.eventBus.on('MachBarrierBroken', () => {
-        this.cameraRig.triggerMachKick();
-        this.shipRenderer.triggerMachPulse();
+      sim.eventBus.on('MachBarrierBroken', (ev) => {
+        this.cameraRig.triggerMachKick(ev.tier);
+        this.shipRenderer.triggerMachPulse(ev.tier);
+        this.shockwaveRings.trigger(ev.tier);
       }),
     );
 
@@ -74,11 +81,17 @@ export class WorldRenderer {
       sim.eventBus.on('GameStateChanged', (ev) => {
         if (ev.next === GameState.Playing && ev.previous !== GameState.Paused) {
           this.cameraRig.reset();
+          this.speedEffects.reset();
           this.terrainChunks.invalidate();
           this.poiLandmarks.updateOrigin(
             sim.floatingOrigin.originX,
             sim.floatingOrigin.originZ,
           );
+          this.propManager.markDirty();
+        } else if (ev.next === GameState.Menu) {
+          this.cameraRig.reset();
+          this.speedEffects.reset();
+          this.terrainChunks.invalidate();
           this.propManager.markDirty();
         }
       }),
@@ -115,7 +128,7 @@ export class WorldRenderer {
       sim.particles.items,
     );
 
-    // Drift-aware dynamic chase camera & horizon roll
+    // Drift-aware dynamic chase camera, speed streaks, shockwaves & horizon roll
     this.cameraRig.update(
       this.sceneSetup.camera,
       ship,
@@ -126,6 +139,10 @@ export class WorldRenderer {
       dt,
       this.elapsed,
     );
+    this.shockwaveRings.update(ship.position, this.sceneSetup.camera, dt);
+    if (sim.stateMachine.getState() === GameState.Playing) {
+      this.speedEffects.sync(ship, this.sceneSetup.camera, sim.terrain, originX, originZ, dt);
+    }
     this.sceneSetup.syncSkyAnchor();
     this.sceneSetup.render();
   }
@@ -140,6 +157,8 @@ export class WorldRenderer {
     this.propManager.dispose();
     this.poiLandmarks.dispose();
     this.shipRenderer.dispose();
+    this.shockwaveRings.dispose();
+    this.speedEffects.dispose();
     this.combatRenderer.dispose();
     this.sceneSetup.dispose();
   }

@@ -1,5 +1,7 @@
-import { HOVER_SHIP_CONFIG, type HoverShip } from '../../domain/entities/HoverShip.ts';
+import type { HoverShip } from '../../domain/entities/HoverShip.ts';
+import type { MachTier } from '../../domain/events/DomainEvents.ts';
 import type { Player } from '../../domain/entities/Player.ts';
+import { clamp } from '../../domain/math/Vec3.ts';
 import {
   createHudSnapshot,
   type HudSnapshot,
@@ -18,13 +20,17 @@ export class HudSnapshotTracker {
   private readonly snapshot: HudSnapshot = createHudSnapshot();
   private accumulator = 0;
   private machFlash = 0;
+  private machBreakTier: MachTier = 0;
+  private machBreakSeq = 0;
   private burnoutFlash = 0;
   private damageFlash = 0;
   private dirtyImmediate = true;
 
   constructor(eventBus: EventBus) {
-    eventBus.on('MachBarrierBroken', () => {
+    eventBus.on('MachBarrierBroken', (ev) => {
       this.machFlash = 1;
+      this.machBreakTier = ev.tier;
+      this.machBreakSeq += 1;
       this.dirtyImmediate = true;
     });
     eventBus.on('DriftBurnout', () => {
@@ -42,6 +48,8 @@ export class HudSnapshotTracker {
 
   public reset(): void {
     this.machFlash = 0;
+    this.machBreakTier = 0;
+    this.machBreakSeq = 0;
     this.burnoutFlash = 0;
     this.damageFlash = 0;
     this.accumulator = 0;
@@ -56,7 +64,7 @@ export class HudSnapshotTracker {
     inputMode: InputMode,
     presenter: IHudPresenter,
   ): void {
-    this.machFlash = Math.max(0, this.machFlash - dt * 0.9);
+    this.machFlash = Math.max(0, this.machFlash - dt * 0.92);
     this.burnoutFlash = Math.max(0, this.burnoutFlash - dt * 0.92);
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.2);
 
@@ -70,7 +78,12 @@ export class HudSnapshotTracker {
 
     const s = this.snapshot;
     s.speedMps = ship.speed;
-    s.machNumber = ship.speed / HOVER_SHIP_CONFIG.mach1Speed;
+    s.machNumber = ship.machNumber;
+    s.machTier = ship.machTier;
+    s.machBreakTier = this.machBreakTier;
+    s.machBreakSeq = this.machBreakSeq;
+    const rawWarp = clamp((ship.machNumber - 2.8) / (5.6 - 2.8), 0, 1);
+    s.speedWarp = ship.isBurnout || ship.isBraking ? rawWarp * 0.25 : rawWarp;
     s.boostHeat = ship.boostHeat;
     s.boostOverheated = ship.boostOverheated;
     s.isBoosting = ship.isBoosting;

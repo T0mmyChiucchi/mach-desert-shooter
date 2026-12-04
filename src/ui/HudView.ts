@@ -2,7 +2,8 @@ import { GameState } from '../domain/entities/Faction.ts';
 import type { HudSnapshot } from '../domain/ports/IHudPresenter.ts';
 
 /**
- * Updates minimalist cockpit HUD DOM elements using throttled ~15 Hz HudSnapshot updates.
+ * Updates minimalist cockpit HUD DOM elements using throttled ~15 Hz HudSnapshot updates
+ * plus immediate discrete Mach 1-6 callout punches and GPU-composited speed-warp vignette.
  */
 export class HudView {
   private readonly root: HTMLDivElement;
@@ -14,14 +15,21 @@ export class HudView {
   private readonly heatPctEl: HTMLSpanElement;
   private readonly heatFillEl: HTMLDivElement;
   private readonly reticleEl: HTMLDivElement;
+  private readonly machCalloutEl: HTMLDivElement;
   private readonly burnoutCalloutEl: HTMLDivElement;
   private readonly damageFlashEl: HTMLDivElement;
   private readonly machFlashEl: HTMLDivElement;
+  private readonly speedWarpEl: HTMLDivElement;
   private readonly pauseBtn: HTMLButtonElement;
 
   private lastShown = false;
+  private lastMachBreakSeq = 0;
 
   constructor(parent: HTMLElement, onPauseClick: () => void) {
+    this.speedWarpEl = document.createElement('div');
+    this.speedWarpEl.className = 'screen-flash screen-flash--speed-warp';
+    parent.appendChild(this.speedWarpEl);
+
     this.damageFlashEl = document.createElement('div');
     this.damageFlashEl.className = 'screen-flash screen-flash--damage';
     parent.appendChild(this.damageFlashEl);
@@ -83,9 +91,13 @@ export class HudView {
     top.appendChild(shieldCard);
     top.appendChild(topRight);
 
-    // Center reticle & BURNOUT drift callout
+    // Center reticle, centered MACH X callout & BURNOUT drift callout
     this.reticleEl = document.createElement('div');
     this.reticleEl.className = 'hud-reticle';
+
+    this.machCalloutEl = document.createElement('div');
+    this.machCalloutEl.className = 'hud-mach-callout';
+    this.machCalloutEl.textContent = 'MACH 1';
 
     this.burnoutCalloutEl = document.createElement('div');
     this.burnoutCalloutEl.className = 'hud-burnout-callout';
@@ -140,6 +152,7 @@ export class HudView {
 
     this.root.appendChild(top);
     this.root.appendChild(this.reticleEl);
+    this.root.appendChild(this.machCalloutEl);
     this.root.appendChild(this.burnoutCalloutEl);
     this.root.appendChild(bottom);
     parent.appendChild(this.root);
@@ -154,9 +167,13 @@ export class HudView {
     }
 
     this.damageFlashEl.style.opacity = snapshot.damageFlash.toFixed(2);
-    this.machFlashEl.style.opacity = snapshot.machFlash.toFixed(2);
+    this.machFlashEl.style.opacity = (snapshot.machFlash * 0.72).toFixed(2);
+    this.speedWarpEl.style.opacity = showHud ? (snapshot.speedWarp * 0.9).toFixed(2) : '0';
 
-    if (!showHud) return;
+    if (!showHud) {
+      this.lastMachBreakSeq = 0;
+      return;
+    }
 
     const shieldRatio = Math.max(0, Math.min(1, snapshot.shield / snapshot.maxShield));
     this.shieldPctEl.textContent = `${Math.round(shieldRatio * 100)}%`;
@@ -167,9 +184,44 @@ export class HudView {
     this.speedValEl.textContent = `${Math.round(snapshot.speedMps)}`;
     this.machBadgeEl.textContent = `MACH ${snapshot.machNumber.toFixed(2)}`;
 
-    const isSupersonic = snapshot.machNumber >= 1.0;
-    this.machBadgeEl.classList.toggle('is-supersonic', isSupersonic);
+    const isSupersonic = snapshot.machTier >= 1;
+    const isHyper = snapshot.machTier >= 2 && snapshot.machTier <= 3;
+    const isSolar = snapshot.machTier >= 4;
+    this.machBadgeEl.classList.toggle('is-supersonic', isSupersonic && !isHyper && !isSolar);
+    this.machBadgeEl.classList.toggle('is-hyper', isHyper);
+    this.machBadgeEl.classList.toggle('is-solar', isSolar);
     this.reticleEl.classList.toggle('is-mach', isSupersonic || snapshot.machFlash > 0.1);
+
+    this.machFlashEl.classList.toggle(
+      'is-hyper',
+      snapshot.machBreakTier >= 2 && snapshot.machBreakTier <= 3,
+    );
+    this.machFlashEl.classList.toggle('is-solar', snapshot.machBreakTier >= 4);
+
+    if (snapshot.machBreakSeq !== this.lastMachBreakSeq) {
+      this.lastMachBreakSeq = snapshot.machBreakSeq;
+      if (snapshot.machBreakTier >= 1) {
+        this.machCalloutEl.textContent = `MACH ${snapshot.machBreakTier}`;
+        this.machCalloutEl.classList.toggle(
+          'is-hyper',
+          snapshot.machBreakTier >= 2 && snapshot.machBreakTier <= 3,
+        );
+        this.machCalloutEl.classList.toggle('is-solar', snapshot.machBreakTier >= 4);
+        this.machCalloutEl.classList.remove('is-punch');
+        void this.machCalloutEl.offsetWidth;
+        this.machCalloutEl.classList.add('is-punch');
+      }
+    }
+
+    const mf = snapshot.machFlash;
+    if (mf <= 0.01 || snapshot.machBreakTier < 1) {
+      this.machCalloutEl.style.opacity = '0';
+      this.machCalloutEl.classList.remove('is-active');
+    } else {
+      const alpha = mf > 0.88 ? 1 : Math.max(0, Math.min(1, mf / 0.48));
+      this.machCalloutEl.style.opacity = alpha.toFixed(2);
+      this.machCalloutEl.classList.add('is-active');
+    }
 
     const bf = snapshot.burnoutFlash;
     if (bf <= 0.01) {
@@ -196,6 +248,7 @@ export class HudView {
   }
 
   public dispose(): void {
+    this.speedWarpEl.remove();
     this.damageFlashEl.remove();
     this.machFlashEl.remove();
     this.root.remove();

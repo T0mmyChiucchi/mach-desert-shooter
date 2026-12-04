@@ -125,7 +125,7 @@ export class MenuOverlaysView {
       this.eyebrowEl.textContent = 'SECTOR 07 // OUTER DUNES';
       this.titleEl.textContent = 'MACH DESERT';
       this.subtitleEl.textContent =
-        'Skim sun-baked dunes at 400+ m/s, thread canyon arches, break Mach 1, and intercept Raider squadrons.';
+        'Skim sun-baked dunes up to Mach 6 (2,060 m/s), thread canyon arches, and intercept Raider squadrons.';
       this.statsEl.style.display = 'none';
       this.controlsEl.style.display = 'block';
       this.primaryBtn.textContent = 'LAUNCH';

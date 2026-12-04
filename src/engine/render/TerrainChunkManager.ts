@@ -6,7 +6,7 @@ import type { TerrainHeightField } from '../../domain/world/TerrainHeightField.t
 export const CHUNK_GRID_RADIUS = 2;
 export const CHUNK_GRID_SIDE = CHUNK_GRID_RADIUS * 2 + 1; // 5x5 grid
 export const TOTAL_CHUNKS = CHUNK_GRID_SIDE * CHUNK_GRID_SIDE; // 25 chunks
-const CHUNK_SEGMENTS = 24;
+const CHUNK_SEGMENTS = 30;
 
 interface TerrainChunkSlot {
   active: boolean;

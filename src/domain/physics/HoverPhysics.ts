@@ -1,4 +1,5 @@
 import { HOVER_SHIP_CONFIG, type MutableHoverShip } from '../entities/HoverShip.ts';
+import type { MachTier } from '../events/DomainEvents.ts';
 import {
   clamp,
   copyVec3,
@@ -13,11 +14,20 @@ import {
   computeAccelPitchBias,
   stepVerticalGroundEffectAndAttitude,
 } from './HoverCushionPhysics.ts';
+import {
+  computeBoostForwardAccel,
+  computeBrakedSpeed,
+  stepBoostState,
+  stepTimersAndShield,
+  updateMachTelemetry,
+} from './MachPropulsion.ts';
 
 const BITE_DURATION = 0.55;
 
 export interface HoverStepResult {
   machJustBroken: boolean;
+  machBreakFromTier: MachTier;
+  machBreakToTier: MachTier;
   burnoutTriggered: boolean;
   distanceDelta: number;
 }
@@ -25,6 +35,8 @@ export interface HoverStepResult {
 export function createHoverStepResult(): HoverStepResult {
   return {
     machJustBroken: false,
+    machBreakFromTier: 0,
+    machBreakToTier: 0,
     burnoutTriggered: false,
     distanceDelta: 0,
   };
@@ -44,14 +56,16 @@ export function stepHoverShip(
   outResult: HoverStepResult,
 ): void {
   outResult.machJustBroken = false;
+  outResult.machBreakFromTier = 0;
+  outResult.machBreakToTier = 0;
   outResult.burnoutTriggered = false;
   copyVec3(ship.prevPosition, ship.position);
 
+  const brakeInput = input.brake || input.moveY < -0.18;
   stepTimersAndShield(ship, dt);
-  stepBoostState(ship, input, dt);
+  stepBoostState(ship, input, brakeInput, dt);
 
   const speedBefore = Math.hypot(ship.velocity.x, ship.velocity.z);
-  const brakeInput = input.brake || input.moveY < -0.18;
   const steerMag = Math.abs(input.moveX);
   const isBrakeTurning = brakeInput && steerMag > 0.15 && speedBefore > 32;
 
@@ -91,6 +105,7 @@ export function stepHoverShip(
   ship.lateralSpeed = finalVLat;
   ship.slipAngleRad = finalSlip;
   ship.headingYaw = ship.yaw;
+  ship.isBraking = brakeInput && finalSpeed > 14;
 
   updateDriftBurnoutAndMach(ship, finalSpeed, finalSlip, isBrakeTurning, outResult);
 
@@ -102,44 +117,6 @@ export function stepHoverShip(
 
   ship.bankRoll = ship.roll;
   ship.pitchAngle = ship.pitch;
-}
-
-function stepTimersAndShield(ship: MutableHoverShip, dt: number): void {
-  ship.fireCooldown = Math.max(0, ship.fireCooldown - dt);
-  ship.invulnTimer = Math.max(0, ship.invulnTimer - dt);
-  ship.spireGrazeCooldown = Math.max(0, ship.spireGrazeCooldown - dt);
-  ship.burnoutCooldown = Math.max(0, ship.burnoutCooldown - dt);
-
-  if (ship.shieldRegenTimer > 0) {
-    ship.shieldRegenTimer = Math.max(0, ship.shieldRegenTimer - dt);
-  } else if (ship.shield > 0 && ship.shield < ship.maxShield) {
-    ship.shield = Math.min(
-      ship.maxShield,
-      ship.shield + HOVER_SHIP_CONFIG.shieldRegenRate * dt,
-    );
-  }
-}
-
-function stepBoostState(
-  ship: MutableHoverShip,
-  input: InputSnapshot,
-  dt: number,
-): void {
-  const wantsBoost = input.secondaryAction && !input.brake && !ship.boostOverheated;
-  if (wantsBoost) {
-    ship.isBoosting = true;
-    ship.boostHeat = clamp(ship.boostHeat + HOVER_SHIP_CONFIG.boostHeatRate * dt, 0, 1);
-    if (ship.boostHeat >= 1) {
-      ship.boostOverheated = true;
-      ship.isBoosting = false;
-    }
-  } else {
-    ship.isBoosting = false;
-    ship.boostHeat = clamp(ship.boostHeat - HOVER_SHIP_CONFIG.boostCoolRate * dt, 0, 1);
-    if (ship.boostOverheated && ship.boostHeat <= HOVER_SHIP_CONFIG.boostRecoverThreshold) {
-      ship.boostOverheated = false;
-    }
-  }
 }
 
 function updateBiteTimer(
@@ -187,8 +164,13 @@ function stepYawSteering(
   isBrakeTurning: boolean,
   dt: number,
 ): void {
-  const speedNorm = smoothstep(20, HOVER_SHIP_CONFIG.machBoostMaxSpeed, speedBefore);
-  const baseTurnRate = lerp(2.45, 1.32, speedNorm);
+  const combatNorm = smoothstep(20, HOVER_SHIP_CONFIG.combatRefSpeed, speedBefore);
+  const highMachNorm = smoothstep(
+    HOVER_SHIP_CONFIG.combatRefSpeed,
+    HOVER_SHIP_CONFIG.machBoostMaxSpeed,
+    speedBefore,
+  );
+  const baseTurnRate = lerp(2.45, 1.32, combatNorm) - highMachNorm * 0.44;
   const turnRate = isBrakeTurning ? baseTurnRate * 1.82 : baseTurnRate;
   ship.yaw = wrapAngle(ship.yaw - input.moveX * turnRate * dt);
 }
@@ -210,11 +192,13 @@ function stepHorizontalDriftPhysics(
   const slipNow = speedNow > 1.5 ? Math.atan2(vLat, vFwd) : 0;
 
   const lowSpeedGrip = 1 - smoothstep(25, 110, speedNow);
-  const highSpeedCarve = lerp(
-    1.48,
-    1.02,
-    smoothstep(110, HOVER_SHIP_CONFIG.machBoostMaxSpeed, speedNow),
+  const combatCarveNorm = smoothstep(110, HOVER_SHIP_CONFIG.combatRefSpeed, speedNow);
+  const highMachCarveNorm = smoothstep(
+    HOVER_SHIP_CONFIG.combatRefSpeed,
+    HOVER_SHIP_CONFIG.machBoostMaxSpeed,
+    speedNow,
   );
+  const highSpeedCarve = lerp(1.48, 1.02, combatCarveNorm) + highMachCarveNorm * 0.45;
   const aeroCarveScale = ship.biteTimer > 0 ? 1 : smoothstep(18, 55, Math.max(0, vFwd));
   let carveRate = lerp(highSpeedCarve, 6.8, lowSpeedGrip) * aeroCarveScale;
   let latDrag = lerp(0.42, 4.8, lowSpeedGrip);
@@ -258,15 +242,17 @@ function stepHorizontalDriftPhysics(
     (postCarveSpeed <= 14 || (vFwd < -0.5 && !isBrakeTurning && !input.brake));
 
   if (brakeInput && postCarveSpeed > 14 && !activeReversing) {
-    const brakeDecel = isBrakeTurning ? 105 : 150;
-    const nextSpeed = Math.max(0, postCarveSpeed - brakeDecel * dt);
+    const nextSpeed = computeBrakedSpeed(postCarveSpeed, isBrakeTurning, dt);
     const scale = nextSpeed / postCarveSpeed;
     vFwd *= scale;
     vLat *= scale;
   } else if (ship.isBoosting && !brakeInput) {
-    const boostAccel = 320;
-    const boostDrag = boostAccel / HOVER_SHIP_CONFIG.machBoostMaxSpeed;
-    vFwd += (boostAccel - boostDrag * Math.max(0, vFwd)) * dt;
+    const boostAccel = computeBoostForwardAccel(vFwd);
+    vFwd = Math.min(HOVER_SHIP_CONFIG.machBoostMaxSpeed, vFwd + boostAccel * dt);
+    const maxSpeed = HOVER_SHIP_CONFIG.machBoostMaxSpeed;
+    if (vFwd * vFwd + vLat * vLat > maxSpeed * maxSpeed) {
+      vFwd = Math.min(vFwd, Math.sqrt(Math.max(0, maxSpeed * maxSpeed - vLat * vLat)));
+    }
   } else if (input.moveY > 0.02 && !brakeInput) {
     const throttleMax = HOVER_SHIP_CONFIG.cruiseSpeed * input.moveY;
     if (vFwd < throttleMax) {
@@ -332,10 +318,10 @@ function updateDriftBurnoutAndMach(
 
   ship.isDrifting = speed > 32 && absSlip > HOVER_SHIP_CONFIG.driftMinSlipRad;
 
-  if (!ship.machBroken && speed >= HOVER_SHIP_CONFIG.mach1Speed) {
-    ship.machBroken = true;
+  const prevTier = updateMachTelemetry(ship, speed);
+  if (ship.machTier > prevTier) {
     outResult.machJustBroken = true;
-  } else if (ship.machBroken && speed < HOVER_SHIP_CONFIG.machResetSpeed) {
-    ship.machBroken = false;
+    outResult.machBreakFromTier = prevTier;
+    outResult.machBreakToTier = ship.machTier;
   }
 }

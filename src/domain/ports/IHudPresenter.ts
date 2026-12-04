@@ -1,9 +1,14 @@
 import { GameState } from '../entities/Faction.ts';
+import type { MachTier } from '../events/DomainEvents.ts';
 import { InputMode } from './IInputPort.ts';
 
 export interface HudSnapshot {
   speedMps: number;
   machNumber: number;
+  machTier: MachTier;
+  machBreakTier: MachTier;
+  machBreakSeq: number;
+  speedWarp: number;
   boostHeat: number;
   boostOverheated: boolean;
   isBoosting: boolean;
@@ -27,6 +32,10 @@ export function createHudSnapshot(): HudSnapshot {
   return {
     speedMps: 0,
     machNumber: 0,
+    machTier: 0,
+    machBreakTier: 0,
+    machBreakSeq: 0,
+    speedWarp: 0,
     boostHeat: 0,
     boostOverheated: false,
     isBoosting: false,
