@@ -1,8 +1,8 @@
 import type { TerrainHeightField } from './TerrainHeightField.ts';
 
-export const TERRAIN_CHUNK_SIZE = 320;
-export const SPIRES_PER_CHUNK = 9;
-export const ARCHES_PER_CHUNK = 2;
+export const TERRAIN_CHUNK_SIZE = 480;
+export const SPIRES_PER_CHUNK = 20;
+export const ARCHES_PER_CHUNK = 4;
 
 export interface PropPlacement {
   active: boolean;

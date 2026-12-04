@@ -35,9 +35,9 @@ export class DesertSceneSetup {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xf3cf9a);
-    this.scene.fog = new THREE.FogExp2(0xebc18b, 0.0022);
+    this.scene.fog = new THREE.FogExp2(0xebc18b, 0.00245);
 
-    this.camera = new THREE.PerspectiveCamera(65, width / height, 0.5, 1600);
+    this.camera = new THREE.PerspectiveCamera(65, width / height, 0.5, 1800);
 
     // Warm sun-bleached desert fill + crisp directional sunlight
     const hemiLight = new THREE.HemisphereLight(0xfff3db, 0xc4733d, 1.2);

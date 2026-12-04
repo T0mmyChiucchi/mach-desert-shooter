@@ -77,6 +77,32 @@ body,
   );
 }
 
+.screen-flash--mach.is-hyper {
+  background: radial-gradient(
+    circle at center,
+    rgba(242, 61, 255, 0) 54%,
+    rgba(255, 72, 184, 0.45) 100%
+  );
+}
+
+.screen-flash--mach.is-solar {
+  background: radial-gradient(
+    circle at center,
+    rgba(255, 224, 128, 0) 50%,
+    rgba(255, 194, 64, 0.5) 100%
+  );
+}
+
+.screen-flash--speed-warp {
+  background: radial-gradient(
+    circle at center,
+    rgba(255, 168, 68, 0) 44%,
+    rgba(232, 108, 22, 0.34) 78%,
+    rgba(186, 58, 8, 0.56) 100%
+  );
+  transition: opacity 110ms linear;
+}
+
 /* Cockpit HUD */
 .hud-layer {
   position: absolute;
@@ -223,6 +249,56 @@ body,
   opacity: 1;
 }
 
+/* Centered MACH X Callout (upper-middle above ship & reticle) */
+@keyframes mach-callout-punch {
+  0% {
+    transform: translate(-50%, -50%) scale(1.36);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.hud-mach-callout {
+  position: absolute;
+  left: 50%;
+  top: 21%;
+  transform: translate(-50%, -50%) scale(0.95);
+  pointer-events: none;
+  opacity: 0;
+  font-family: var(--font-mono);
+  font-size: clamp(22px, 3.8vw, 34px);
+  font-weight: 900;
+  letter-spacing: 0.28em;
+  text-indent: 0.28em;
+  text-transform: uppercase;
+  color: #ffffff;
+  text-shadow:
+    0 2px 14px rgba(87, 242, 255, 0.85),
+    0 0 28px rgba(156, 247, 255, 0.65);
+  transition: opacity 90ms linear;
+}
+
+.hud-mach-callout.is-hyper {
+  text-shadow:
+    0 2px 16px rgba(242, 61, 255, 0.9),
+    0 0 30px rgba(255, 76, 178, 0.72);
+}
+
+.hud-mach-callout.is-solar {
+  text-shadow:
+    0 2px 18px rgba(255, 196, 62, 0.96),
+    0 0 34px rgba(255, 232, 140, 0.82);
+}
+
+.hud-mach-callout.is-active {
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.hud-mach-callout.is-punch {
+  animation: mach-callout-punch 180ms cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+
 /* Centered BURNOUT Callout */
 .hud-burnout-callout {
   position: absolute;
@@ -318,6 +394,18 @@ body,
   background: rgba(87, 242, 255, 0.22);
   color: var(--hud-cyan);
   box-shadow: 0 0 12px rgba(87, 242, 255, 0.45);
+}
+
+.hud-mach-badge.is-hyper {
+  background: rgba(242, 61, 255, 0.22);
+  color: #ff7df0;
+  box-shadow: 0 0 14px rgba(242, 61, 255, 0.48);
+}
+
+.hud-mach-badge.is-solar {
+  background: rgba(255, 184, 48, 0.28);
+  color: #ffe285;
+  box-shadow: 0 0 16px rgba(255, 194, 64, 0.56);
 }
 
 /* Mobile Landscape Touch Controls */

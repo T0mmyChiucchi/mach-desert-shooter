@@ -1,19 +1,18 @@
 import * as THREE from 'three';
-import { HOVER_SHIP_CONFIG, type HoverShip } from '../../domain/entities/HoverShip.ts';
-import { clamp, lerp } from '../../domain/math/Vec3.ts';
+import type { HoverShip } from '../../domain/entities/HoverShip.ts';
+import type { MachBreakTier } from '../../domain/events/DomainEvents.ts';
+import { clamp } from '../../domain/math/Vec3.ts';
 import type { TerrainHeightField } from '../../domain/world/TerrainHeightField.ts';
 import { disposeObjectTree } from './GeometryUtils.ts';
+import { ThrusterBeamRenderer } from './ThrusterBeamRenderer.ts';
 
 /**
- * Stylized low-poly desert hover-ship mesh with dynamic thruster plumes,
- * ground proximity hover-shadow disc, and Mach 1 shock-cone pulse.
+ * Stylized low-poly desert hover-ship mesh with dynamic Mach 1-6 thruster beams,
+ * ground proximity hover-shadow disc, and sonic shock-cone pulse.
  */
 export class ShipRenderer {
   public readonly group = new THREE.Group();
-  private readonly leftPlume: THREE.Mesh;
-  private readonly rightPlume: THREE.Mesh;
-  private readonly centerPlume: THREE.Mesh;
-  private readonly plumeMat: THREE.MeshBasicMaterial;
+  private readonly thrusters: ThrusterBeamRenderer;
   private readonly shadowDisc: THREE.Mesh;
   private readonly shadowMat: THREE.MeshBasicMaterial;
   private readonly machCone: THREE.Mesh;
@@ -103,29 +102,9 @@ export class ShipRenderer {
     rightPod.position.set(0.92, 0.1, 1.85);
     this.group.add(rightPod);
 
-    // Dynamic glowing thruster plumes
-    this.plumeMat = new THREE.MeshBasicMaterial({
-      color: 0x56f5ff,
-      transparent: true,
-      opacity: 0.88,
-    });
-    const plumeGeo = new THREE.ConeGeometry(0.28, 1.8, 6);
-    plumeGeo.rotateX(Math.PI / 2);
-    plumeGeo.translate(0, 0, 0.9);
+    this.thrusters = new ThrusterBeamRenderer(this.group);
 
-    this.leftPlume = new THREE.Mesh(plumeGeo, this.plumeMat);
-    this.leftPlume.position.set(-0.92, 0.1, 2.95);
-    this.group.add(this.leftPlume);
-
-    this.rightPlume = new THREE.Mesh(plumeGeo.clone(), this.plumeMat);
-    this.rightPlume.position.set(0.92, 0.1, 2.95);
-    this.group.add(this.rightPlume);
-
-    this.centerPlume = new THREE.Mesh(plumeGeo.clone(), this.plumeMat);
-    this.centerPlume.position.set(0, 0.05, 2.8);
-    this.group.add(this.centerPlume);
-
-    // Mach 1 sonic cone pulse
+    // Sonic shock-cone pulse around hull
     const coneGeo = new THREE.ConeGeometry(3.2, 6.2, 18, 1, true);
     coneGeo.rotateX(-Math.PI / 2);
     this.machConeMat = new THREE.MeshBasicMaterial({
@@ -133,7 +112,9 @@ export class ShipRenderer {
       transparent: true,
       opacity: 0,
       side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
+      fog: false,
     });
     this.machCone = new THREE.Mesh(coneGeo, this.machConeMat);
     this.machCone.visible = false;
@@ -155,8 +136,15 @@ export class ShipRenderer {
     scene.add(this.shadowDisc);
   }
 
-  public triggerMachPulse(): void {
+  public triggerMachPulse(tier: MachBreakTier = 1): void {
     this.machPulse = 1;
+    if (tier === 1) {
+      this.machConeMat.color.setHex(0xb8fcff);
+    } else if (tier <= 3) {
+      this.machConeMat.color.setHex(0xff72eb);
+    } else {
+      this.machConeMat.color.setHex(0xffe48c);
+    }
   }
 
   public triggerBurnoutFlare(): void {
@@ -178,31 +166,7 @@ export class ShipRenderer {
       this.burnoutFlare = Math.max(0, this.burnoutFlare - dt * 1.4);
     }
 
-    // Plume length & color respond smoothly to full 0->415 m/s velocity, Mach boost & BURNOUT flare
-    const speedNorm = clamp(ship.speed / HOVER_SHIP_CONFIG.machBoostMaxSpeed, 0, 1);
-    const flicker = 0.92 + Math.sin(elapsed * 48) * 0.08;
-    const burnoutBoost = ship.isBurnout ? 1.38 : 1 + this.burnoutFlare * 0.35;
-    const plumeLen =
-      lerp(0.42, 3.65, speedNorm) *
-      (ship.isBoosting ? 1.35 : 1) *
-      burnoutBoost *
-      flicker;
-    const plumeRad =
-      lerp(0.68, 1.35, speedNorm) * (ship.isBurnout ? 1.32 : 1 + this.burnoutFlare * 0.25);
-
-    this.leftPlume.scale.set(plumeRad, plumeRad, plumeLen);
-    this.rightPlume.scale.set(plumeRad, plumeRad, plumeLen);
-    this.centerPlume.scale.set(plumeRad * 1.15, plumeRad * 1.15, plumeLen * 1.18);
-
-    if (ship.isBurnout || this.burnoutFlare > 0.25) {
-      this.plumeMat.color.setHex(0xff6b28);
-    } else if (ship.machBroken) {
-      this.plumeMat.color.setHex(0xb8fcff);
-    } else if (ship.isBoosting) {
-      this.plumeMat.color.setHex(0x3cecff);
-    } else {
-      this.plumeMat.color.setHex(0xffa43c);
-    }
+    this.thrusters.sync(ship, this.burnoutFlare, dt, elapsed);
 
     // Invulnerability shield tint flicker
     if (ship.invulnTimer > 0 && Math.floor(elapsed * 22) % 2 === 0) {
@@ -213,12 +177,12 @@ export class ShipRenderer {
 
     // Sonic shock-cone expansion animation
     if (this.machPulse > 0) {
-      this.machPulse = Math.max(0, this.machPulse - dt * 1.8);
+      this.machPulse = Math.max(0, this.machPulse - dt * 1.9);
       const t = 1 - this.machPulse;
       this.machCone.visible = true;
-      this.machCone.scale.set(1 + t * 2.4, 1 + t * 2.4, 1 + t * 0.7);
+      this.machCone.scale.set(1 + t * 2.5, 1 + t * 2.5, 1 + t * 0.75);
       this.machCone.position.set(0, 0, t * 4.5);
-      this.machConeMat.opacity = this.machPulse * 0.55;
+      this.machConeMat.opacity = this.machPulse * 0.58;
     } else {
       this.machCone.visible = false;
     }

@@ -1,3 +1,4 @@
+import type { MachTier } from '../events/DomainEvents.ts';
 import { createVec3, setVec3, type MutableVec3 } from '../math/Vec3.ts';
 import { Faction } from './Faction.ts';
 
@@ -5,9 +6,11 @@ export const HOVER_SHIP_CONFIG = {
   cruiseSpeed: 185,
   reverseMaxSpeed: 38,
   strafeMaxSpeed: 52,
-  machBoostMaxSpeed: 415,
+  combatRefSpeed: 415,
+  machBoostMaxSpeed: 2060,
   mach1Speed: 343,
-  machResetSpeed: 324,
+  machHysteresis: 40,
+  machResetSpeed: 303,
   burnoutMinSpeed: 90,
   burnoutMinSlipRad: (28 * Math.PI) / 180,
   burnoutCooldown: 1.6,
@@ -18,9 +21,10 @@ export const HOVER_SHIP_CONFIG = {
   hoverSpringK: 52,
   hoverDampingC: 12.2,
   gravity: 38,
-  boostHeatRate: 0.25,
-  boostCoolRate: 0.32,
-  boostRecoverThreshold: 0.32,
+  boostHeatRate: 0.082,
+  boostCoolRate: 0.42,
+  burnoutCoolBonus: 0.55,
+  boostRecoverThreshold: 0.28,
   maxShield: 100,
   shieldRegenDelay: 4.5,
   shieldRegenRate: 5,
@@ -40,10 +44,13 @@ export interface HoverShip {
   forwardSpeed: number;
   readonly headingYaw: number;
   readonly speed: number;
+  readonly machNumber: number;
+  readonly machTier: MachTier;
   readonly slipAngleRad: number;
   readonly lateralSpeed: number;
   readonly isDrifting: boolean;
   readonly isBurnout: boolean;
+  readonly isBraking: boolean;
   readonly isAirborne: boolean;
   readonly bankRoll: number;
   readonly pitchAngle: number;
@@ -62,10 +69,13 @@ export interface HoverShip {
 export interface MutableHoverShip extends HoverShip {
   headingYaw: number;
   speed: number;
+  machNumber: number;
+  machTier: MachTier;
   slipAngleRad: number;
   lateralSpeed: number;
   isDrifting: boolean;
   isBurnout: boolean;
+  isBraking: boolean;
   isAirborne: boolean;
   bankRoll: number;
   pitchAngle: number;
@@ -91,10 +101,13 @@ export function createHoverShip(groundY: number): MutableHoverShip {
     forwardSpeed: 0,
     headingYaw: 0,
     speed: 0,
+    machNumber: 0,
+    machTier: 0,
     slipAngleRad: 0,
     lateralSpeed: 0,
     isDrifting: false,
     isBurnout: false,
+    isBraking: false,
     isAirborne: false,
     bankRoll: 0,
     pitchAngle: 0,
@@ -126,10 +139,13 @@ export function resetHoverShip(ship: MutableHoverShip, groundY: number): void {
   ship.forwardSpeed = 0;
   ship.headingYaw = 0;
   ship.speed = 0;
+  ship.machNumber = 0;
+  ship.machTier = 0;
   ship.slipAngleRad = 0;
   ship.lateralSpeed = 0;
   ship.isDrifting = false;
   ship.isBurnout = false;
+  ship.isBraking = false;
   ship.isAirborne = false;
   ship.bankRoll = 0;
   ship.pitchAngle = 0;

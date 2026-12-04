@@ -2,11 +2,11 @@ import { createEnemySlot, type EnemyUnit } from '../domain/entities/EnemyUnit.ts
 import { GameState } from '../domain/entities/Faction.ts';
 import {
   createHoverShip,
-  HOVER_SHIP_CONFIG,
   resetHoverShip,
   type HoverShip,
   type MutableHoverShip,
 } from '../domain/entities/HoverShip.ts';
+import type { MachBreakTier } from '../domain/events/DomainEvents.ts';
 import { createParticleSlot, type Particle } from '../domain/entities/Particle.ts';
 import { createPlayer, resetPlayer, type Player } from '../domain/entities/Player.ts';
 import {
@@ -205,17 +205,22 @@ export class Simulation {
     );
 
     this.player.distanceTraveled += this.hoverStepResult.distanceDelta;
-    const currentMach = activeShip.speed / HOVER_SHIP_CONFIG.mach1Speed;
+    const currentMach = activeShip.machNumber;
     if (currentMach > this.player.peakMach) {
       this.player.peakMach = currentMach;
     }
 
     if (this.hoverStepResult.machJustBroken) {
-      this.eventBus.emit({
-        type: 'MachBarrierBroken',
-        speed: activeShip.speed,
-        mach: currentMach,
-      });
+      const startTier = this.hoverStepResult.machBreakFromTier + 1;
+      const endTier = this.hoverStepResult.machBreakToTier;
+      for (let t = startTier; t <= endTier; t++) {
+        this.eventBus.emit({
+          type: 'MachBarrierBroken',
+          tier: t as MachBreakTier,
+          speed: activeShip.speed,
+          mach: currentMach,
+        });
+      }
     }
 
     if (this.hoverStepResult.burnoutTriggered) {

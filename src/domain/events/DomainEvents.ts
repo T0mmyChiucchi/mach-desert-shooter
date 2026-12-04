@@ -1,8 +1,12 @@
 import type { EnemyBehavior, Faction, GameState } from '../entities/Faction.ts';
 
+export type MachTier = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+export type MachBreakTier = 1 | 2 | 3 | 4 | 5 | 6;
+
 export type DomainEvent =
   | {
       readonly type: 'MachBarrierBroken';
+      readonly tier: MachBreakTier;
       readonly speed: number;
       readonly mach: number;
     }

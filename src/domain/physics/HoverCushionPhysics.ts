@@ -1,5 +1,5 @@
 import { HOVER_SHIP_CONFIG, type MutableHoverShip } from '../entities/HoverShip.ts';
-import { clamp, lerp } from '../math/Vec3.ts';
+import { clamp, lerp, smoothstep } from '../math/Vec3.ts';
 import type { InputSnapshot } from '../ports/IInputPort.ts';
 import type { TerrainHeightField } from '../world/TerrainHeightField.ts';
 
@@ -15,7 +15,7 @@ export function computeAccelPitchBias(
     return -0.058;
   }
   if (ship.isBoosting) {
-    return 0.048;
+    return 0.048 + smoothstep(343, 2058, speed) * 0.018;
   }
   if (input.moveY > 0.05) {
     return 0.024 * input.moveY;
@@ -29,6 +29,8 @@ export function computeAccelPitchBias(
 /**
  * Advances the one-sided ground-effect hover cushion, natural gravity air-time above
  * the cushion, terrain/flight pitch, and second-order damped banking roll.
+ * Scales terrain lookahead, vertical impulse damping, and high-Mach ground-effect
+ * stabilization smoothly from combat hover up to Mach 6 (2,060 m/s).
  */
 export function stepVerticalGroundEffectAndAttitude(
   ship: MutableHoverShip,
@@ -48,53 +50,92 @@ export function stepVerticalGroundEffectAndAttitude(
   const worldZ = ship.position.z + originZ;
   const groundUnder = terrain.getHeight(worldX, worldZ);
 
-  // Sample uphill ramp along actual travel direction without prematurely dropping off crests
   let travelDirX = fwdX;
   let travelDirZ = fwdZ;
   if (speed > 2) {
     travelDirX = ship.velocity.x / speed;
     travelDirZ = ship.velocity.z / speed;
   }
-  const lookAhead = clamp(speed * 0.055, 4, 18);
-  const groundAheadTravel = terrain.getHeight(
-    worldX + travelDirX * lookAhead,
-    worldZ + travelDirZ * lookAhead,
+
+  const highMach = smoothstep(
+    HOVER_SHIP_CONFIG.mach1Speed,
+    HOVER_SHIP_CONFIG.mach1Speed * 5,
+    speed,
   );
+
+  // Speed-scaled forward terrain lookahead prevents dune crest tunneling/orbiting at Mach 3-6
+  let leadGround: number;
+  if (highMach <= 0.001) {
+    const lookAhead = clamp(speed * 0.055, 4, 18);
+    leadGround = terrain.getHeight(
+      worldX + travelDirX * lookAhead,
+      worldZ + travelDirZ * lookAhead,
+    );
+  } else {
+    const nearAhead = clamp(speed * 0.02, 4, 42);
+    const midAhead = clamp(speed * 0.055, 8, 115);
+    const farAhead = clamp(speed * 0.1, 14, 210);
+    const gNear = terrain.getHeight(
+      worldX + travelDirX * nearAhead,
+      worldZ + travelDirZ * nearAhead,
+    );
+    const gMid = terrain.getHeight(
+      worldX + travelDirX * midAhead,
+      worldZ + travelDirZ * midAhead,
+    );
+    const gFar = terrain.getHeight(
+      worldX + travelDirX * farAhead,
+      worldZ + travelDirZ * farAhead,
+    );
+    leadGround = Math.max(gNear, gMid, gFar * 0.8 + gMid * 0.2);
+  }
+
+  const rampWeight = lerp(0.35, 0.85, highMach);
   const rampGround =
-    groundAheadTravel > groundUnder
-      ? lerp(groundUnder, groundAheadTravel, 0.35)
-      : groundUnder;
+    leadGround > groundUnder ? lerp(groundUnder, leadGround, rampWeight) : groundUnder;
 
-  const speedNorm = clamp(speed / HOVER_SHIP_CONFIG.machBoostMaxSpeed, 0, 1);
-  const cushionCeiling = lerp(
-    HOVER_SHIP_CONFIG.baseHoverHeight,
-    HOVER_SHIP_CONFIG.boostHoverHeight,
-    speedNorm,
-  );
+  const combatSpeedNorm = clamp(speed / HOVER_SHIP_CONFIG.combatRefSpeed, 0, 1);
+  const cushionCeiling =
+    lerp(HOVER_SHIP_CONFIG.baseHoverHeight, HOVER_SHIP_CONFIG.boostHoverHeight, combatSpeedNorm) +
+    highMach * 1.35;
 
-  // One-sided ground-effect hover cushion below ceiling; natural gravity above it
+  // One-sided ground-effect hover cushion below ceiling; aerodynamic downforce above it
   const altitudeRamp = ship.position.y - rampGround;
-  let ay = -HOVER_SHIP_CONFIG.gravity;
+  const gravity = HOVER_SHIP_CONFIG.gravity + highMach * 64;
+  let ay = -gravity;
 
   if (altitudeRamp < cushionCeiling) {
     const compression = cushionCeiling - altitudeRamp;
     const normComp = compression / cushionCeiling;
+    const springK = HOVER_SHIP_CONFIG.hoverSpringK + highMach * 58;
     const springAccel =
-      compression * HOVER_SHIP_CONFIG.hoverSpringK + normComp * normComp * 130;
-    const dampingCoeff =
-      ship.velocity.y < 0
-        ? HOVER_SHIP_CONFIG.hoverDampingC
-        : HOVER_SHIP_CONFIG.hoverDampingC * 0.42;
+      compression * springK + normComp * normComp * (130 + highMach * 160);
+    const downDamp = HOVER_SHIP_CONFIG.hoverDampingC + highMach * 10;
+    const upDamp = HOVER_SHIP_CONFIG.hoverDampingC * lerp(0.42, 1.45, highMach);
+    const dampingCoeff = ship.velocity.y < 0 ? downDamp : upDamp;
     ay += springAccel - ship.velocity.y * dampingCoeff;
   } else {
-    ay -= ship.velocity.y * 0.14;
+    ay -= ship.velocity.y * lerp(0.14, 2.2, highMach);
   }
 
   ship.velocity.y += ay * dt;
+  const maxUpVy = lerp(95, 52, highMach);
+  if (ship.velocity.y > maxUpVy) {
+    ship.velocity.y = maxUpVy;
+  }
   ship.position.y += ship.velocity.y * dt;
 
-  // Hard non-clipping safety clearance above actual terrain under craft
-  const minFloor = groundUnder + HOVER_SHIP_CONFIG.minClearance;
+  // Swept midpoint terrain floor check prevents tunneling sharp crests at ~34.3 m/tick
+  let effectiveFloorGround = groundUnder;
+  if (highMach > 0.001) {
+    const midTickGround = terrain.getHeight(
+      worldX - travelDirX * speed * dt * 0.5,
+      worldZ - travelDirZ * speed * dt * 0.5,
+    );
+    effectiveFloorGround = Math.max(groundUnder, midTickGround - 0.6);
+  }
+
+  const minFloor = effectiveFloorGround + HOVER_SHIP_CONFIG.minClearance;
   if (ship.position.y < minFloor) {
     ship.position.y = minFloor;
     if (ship.velocity.y < 0) {
@@ -105,8 +146,9 @@ export function stepVerticalGroundEffectAndAttitude(
   const trueAltitude = ship.position.y - groundUnder;
   ship.isAirborne = trueAltitude > cushionCeiling + AIRBORNE_MARGIN;
 
-  // Pitch tracks terrain slope & vertical flight trajectory + accel/braking pitch
-  const groundNose = terrain.getHeight(worldX + fwdX * 12, worldZ + fwdZ * 12);
+  // Pitch tracks macro terrain slope & vertical flight trajectory + accel/braking pitch
+  const pitchLook = clamp(speed * 0.04, 12, 75);
+  const groundNose = terrain.getHeight(worldX + fwdX * pitchLook, worldZ + fwdZ * pitchLook);
   let targetPitch: number;
   if (ship.isAirborne) {
     targetPitch =
@@ -115,7 +157,7 @@ export function stepVerticalGroundEffectAndAttitude(
   } else {
     targetPitch =
       clamp(
-        Math.atan2(groundNose - groundUnder, 12) * 0.55 +
+        Math.atan2(groundNose - groundUnder, pitchLook) * 0.55 +
           clamp(ship.velocity.y * 0.015, -0.2, 0.24),
         -0.32,
         0.38,
