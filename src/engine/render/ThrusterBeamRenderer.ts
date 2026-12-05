@@ -7,7 +7,6 @@ const CORE_LEN = 1.95;
 const POD_SPREAD_BASE = 1.62;
 const POD_Y = 0.04;
 const POD_NOZZLE_Z = 2.74;
-const CENTER_NOZZLE_Z = 2.86;
 
 const COLOR_COMBAT = new THREE.Color(0xffa43c);
 const COLOR_BURNOUT = new THREE.Color(0xff6b28);
@@ -49,16 +48,17 @@ void main() {
 `;
 
 /**
- * Renders Mach 1-6 tier-colored twin thruster beams + white-hot inner cores on the hover-ship.
+ * Renders Mach 1-6 tier-colored pure twin outboard thruster beams + white-hot inner cores
+ * from the two gold-banded outboard nacelles.
  * Sub-Mach/Mach 1: electric blue-white -> Mach 2-3: magenta-violet/hot-pink -> Mach 4-6: solar gold-white.
  */
 export class ThrusterBeamRenderer {
   private readonly leftOuterPlume: THREE.Mesh;
   private readonly rightOuterPlume: THREE.Mesh;
-  private readonly centerOuterPlume: THREE.Mesh;
   private readonly leftCorePlume: THREE.Mesh;
   private readonly rightCorePlume: THREE.Mesh;
-  private readonly centerCorePlume: THREE.Mesh;
+  private readonly outerGeo: THREE.BufferGeometry;
+  private readonly coreGeo: THREE.BufferGeometry;
   private readonly outerPlumeMat: THREE.ShaderMaterial;
   private readonly corePlumeMat: THREE.MeshBasicMaterial;
   private boostVisualEnv = 0;
@@ -80,21 +80,17 @@ export class ThrusterBeamRenderer {
       fog: false,
     });
 
-    const outerGeo = new THREE.ConeGeometry(0.36, PLUME_LEN, 8, 1, true);
-    outerGeo.rotateX(Math.PI / 2);
-    outerGeo.translate(0, 0, PLUME_LEN * 0.5);
+    this.outerGeo = new THREE.ConeGeometry(0.36, PLUME_LEN, 12, 1, true);
+    this.outerGeo.rotateX(Math.PI / 2);
+    this.outerGeo.translate(0, 0, PLUME_LEN * 0.5);
 
-    this.leftOuterPlume = new THREE.Mesh(outerGeo, this.outerPlumeMat);
+    this.leftOuterPlume = new THREE.Mesh(this.outerGeo, this.outerPlumeMat);
     this.leftOuterPlume.position.set(-POD_SPREAD_BASE, POD_Y, POD_NOZZLE_Z);
     shipGroup.add(this.leftOuterPlume);
 
-    this.rightOuterPlume = new THREE.Mesh(outerGeo.clone(), this.outerPlumeMat);
+    this.rightOuterPlume = new THREE.Mesh(this.outerGeo, this.outerPlumeMat);
     this.rightOuterPlume.position.set(POD_SPREAD_BASE, POD_Y, POD_NOZZLE_Z);
     shipGroup.add(this.rightOuterPlume);
-
-    this.centerOuterPlume = new THREE.Mesh(outerGeo.clone(), this.outerPlumeMat);
-    this.centerOuterPlume.position.set(0, POD_Y, CENTER_NOZZLE_Z);
-    shipGroup.add(this.centerOuterPlume);
 
     this.corePlumeMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -104,21 +100,17 @@ export class ThrusterBeamRenderer {
       depthWrite: false,
       fog: false,
     });
-    const coreGeo = new THREE.ConeGeometry(0.15, CORE_LEN, 6);
-    coreGeo.rotateX(Math.PI / 2);
-    coreGeo.translate(0, 0, CORE_LEN * 0.5);
+    this.coreGeo = new THREE.ConeGeometry(0.15, CORE_LEN, 8);
+    this.coreGeo.rotateX(Math.PI / 2);
+    this.coreGeo.translate(0, 0, CORE_LEN * 0.5);
 
-    this.leftCorePlume = new THREE.Mesh(coreGeo, this.corePlumeMat);
+    this.leftCorePlume = new THREE.Mesh(this.coreGeo, this.corePlumeMat);
     this.leftCorePlume.position.set(-POD_SPREAD_BASE, POD_Y, POD_NOZZLE_Z);
     shipGroup.add(this.leftCorePlume);
 
-    this.rightCorePlume = new THREE.Mesh(coreGeo.clone(), this.corePlumeMat);
+    this.rightCorePlume = new THREE.Mesh(this.coreGeo, this.corePlumeMat);
     this.rightCorePlume.position.set(POD_SPREAD_BASE, POD_Y, POD_NOZZLE_Z);
     shipGroup.add(this.rightCorePlume);
-
-    this.centerCorePlume = new THREE.Mesh(coreGeo.clone(), this.corePlumeMat);
-    this.centerCorePlume.position.set(0, POD_Y, CENTER_NOZZLE_Z);
-    shipGroup.add(this.centerCorePlume);
   }
 
   public sync(
@@ -159,7 +151,6 @@ export class ThrusterBeamRenderer {
 
     this.leftOuterPlume.scale.set(outerRad, outerRad, outerLen);
     this.rightOuterPlume.scale.set(outerRad, outerRad, outerLen);
-    this.centerOuterPlume.scale.set(outerRad * 0.55, outerRad * 0.55, outerLen * 0.62);
 
     const coreLen = outerLen * lerp(0.58, 0.82, boostEnv);
     const coreRad = outerRad * lerp(0.62, 0.88, boostEnv);
@@ -170,7 +161,6 @@ export class ThrusterBeamRenderer {
 
     this.leftCorePlume.scale.set(coreRad, coreRad, coreLen);
     this.rightCorePlume.scale.set(coreRad, coreRad, coreLen);
-    this.centerCorePlume.scale.set(coreRad * 0.52, coreRad * 0.52, coreLen * 0.58);
 
     this.applyTierColors(ship, mach, combatNorm, boostEnv, m46, burnoutFlare);
 
@@ -183,6 +173,17 @@ export class ThrusterBeamRenderer {
     this.outerPlumeMat.uniforms.uTime.value = elapsed;
     this.outerPlumeMat.uniforms.uMachPulse.value = boostEnv;
     this.corePlumeMat.color.copy(SCRATCH_CORE_COLOR);
+  }
+
+  public dispose(): void {
+    this.leftOuterPlume.removeFromParent();
+    this.rightOuterPlume.removeFromParent();
+    this.leftCorePlume.removeFromParent();
+    this.rightCorePlume.removeFromParent();
+    this.outerGeo.dispose();
+    this.coreGeo.dispose();
+    this.outerPlumeMat.dispose();
+    this.corePlumeMat.dispose();
   }
 
   private applyTierColors(
