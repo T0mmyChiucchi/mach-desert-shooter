@@ -1,12 +1,14 @@
 import { clamp, lerp } from '../math/Vec3.ts';
 import {
   computeButtePlacement,
+  computeCanyonRidgePlacement,
   computeClusterAnchors,
   computeMesaPlacement,
   computeOutcropPlacement,
 } from './ChunkPropGenerator.ts';
 import {
   BUTTES_PER_CHUNK,
+  CANYON_RIDGES_PER_CHUNK,
   copyPropPlacement,
   createPropPlacement,
   MESAS_PER_CHUNK,
@@ -21,10 +23,23 @@ const SCRATCH_CLUSTER_A: ClusterAnchor = { active: false, centerX: 0, centerZ: 0
 const SCRATCH_CLUSTER_B: ClusterAnchor = { active: false, centerX: 0, centerZ: 0 };
 const SCRATCH_CHECK_PROP: PropPlacement = createPropPlacement();
 
+const SCRATCH_MESAS: PropPlacement[] = Array.from(
+  { length: MESAS_PER_CHUNK },
+  () => createPropPlacement(),
+);
+const SCRATCH_BUTTES: PropPlacement[] = Array.from(
+  { length: BUTTES_PER_CHUNK },
+  () => createPropPlacement(),
+);
+const SCRATCH_RIDGES: PropPlacement[] = Array.from(
+  { length: CANYON_RIDGES_PER_CHUNK },
+  () => createPropPlacement(),
+);
+
 /**
  * Checks whether (worldX, worldY, worldZ) grazes any deterministic Monument Valley mesa,
- * stepped butte, or rock outcrop near the ship. Writes the colliding rock's center and
- * effective radius at `worldY` into `outProp` when returning true.
+ * stepped butte, jagged canyon ridge, or rock outcrop near the ship. Writes the colliding
+ * rock's center and effective radius at `worldY` into `outProp` when returning true.
  */
 export function findCollidingRockProp(
   worldX: number,
@@ -38,7 +53,7 @@ export function findCollidingRockProp(
   const baseIz = Math.round(worldZ / TERRAIN_CHUNK_SIZE);
   const localX = worldX - baseIx * TERRAIN_CHUNK_SIZE;
   const localZ = worldZ - baseIz * TERRAIN_CHUNK_SIZE;
-  const edgeThreshold = TERRAIN_CHUNK_SIZE * 0.5 - 48;
+  const edgeThreshold = TERRAIN_CHUNK_SIZE * 0.5 - 56;
 
   const extraIx =
     Math.abs(localX) > edgeThreshold ? baseIx + (localX > 0 ? 1 : -1) : baseIx;
@@ -83,6 +98,7 @@ function checkChunkRockCollision(
   );
 
   for (let i = 0; i < MESAS_PER_CHUNK; i++) {
+    const candidate = SCRATCH_MESAS[i];
     computeMesaPlacement(
       chunkIx,
       chunkIz,
@@ -90,16 +106,17 @@ function checkChunkRockCollision(
       SCRATCH_CLUSTER_A,
       SCRATCH_CLUSTER_B,
       terrain,
-      null,
+      SCRATCH_MESAS,
       0,
-      SCRATCH_CHECK_PROP,
+      candidate,
     );
-    if (testTaperedPropHit(SCRATCH_CHECK_PROP, worldX, worldY, worldZ, shipRadius, outProp)) {
+    if (testTaperedPropHit(candidate, worldX, worldY, worldZ, shipRadius, outProp)) {
       return true;
     }
   }
 
   for (let i = 0; i < BUTTES_PER_CHUNK; i++) {
+    const candidate = SCRATCH_BUTTES[i];
     computeButtePlacement(
       chunkIx,
       chunkIz,
@@ -107,13 +124,37 @@ function checkChunkRockCollision(
       SCRATCH_CLUSTER_A,
       SCRATCH_CLUSTER_B,
       terrain,
-      null,
+      SCRATCH_MESAS,
       0,
-      null,
+      SCRATCH_BUTTES,
       0,
-      SCRATCH_CHECK_PROP,
+      candidate,
     );
-    if (testTaperedPropHit(SCRATCH_CHECK_PROP, worldX, worldY, worldZ, shipRadius, outProp)) {
+    if (testTaperedPropHit(candidate, worldX, worldY, worldZ, shipRadius, outProp)) {
+      return true;
+    }
+  }
+
+  for (let i = 0; i < CANYON_RIDGES_PER_CHUNK; i++) {
+    const candidate = SCRATCH_RIDGES[i];
+    computeCanyonRidgePlacement(
+      chunkIx,
+      chunkIz,
+      i,
+      centerX,
+      centerZ,
+      SCRATCH_CLUSTER_A,
+      SCRATCH_CLUSTER_B,
+      terrain,
+      SCRATCH_MESAS,
+      0,
+      SCRATCH_BUTTES,
+      0,
+      SCRATCH_RIDGES,
+      0,
+      candidate,
+    );
+    if (testTaperedPropHit(candidate, worldX, worldY, worldZ, shipRadius, outProp)) {
       return true;
     }
   }

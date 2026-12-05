@@ -1,12 +1,17 @@
 import * as THREE from 'three';
-import { clamp, lerp } from '../../domain/math/Vec3.ts';
+import { clamp, lerp, type MutableVec3 } from '../../domain/math/Vec3.ts';
 import { TERRAIN_CHUNK_SIZE } from '../../domain/world/ChunkPropGenerator.ts';
 import type { TerrainHeightField } from '../../domain/world/TerrainHeightField.ts';
+import {
+  createSandRippleTextures,
+  type SandRippleTextureSet,
+} from './DesertProceduralTextures.ts';
 
 export const CHUNK_GRID_RADIUS = 2;
 export const CHUNK_GRID_SIDE = CHUNK_GRID_RADIUS * 2 + 1; // 5x5 grid
 export const TOTAL_CHUNKS = CHUNK_GRID_SIDE * CHUNK_GRID_SIDE; // 25 chunks
 const CHUNK_SEGMENTS = 30;
+const RIPPLE_UV_REPEATS = 24; // Exact integer repeat over 480 m chunk -> 20 m tile world-locked
 
 interface TerrainChunkSlot {
   active: boolean;
@@ -15,31 +20,40 @@ interface TerrainChunkSlot {
   readonly mesh: THREE.Mesh;
   readonly geometry: THREE.BufferGeometry;
   readonly posAttr: THREE.BufferAttribute;
+  readonly normalAttr: THREE.BufferAttribute;
   readonly colorAttr: THREE.BufferAttribute;
 }
 
-const COLOR_TROUGH = new THREE.Color(0xcfa16a);
-const COLOR_MID = new THREE.Color(0xd9ab74);
-const COLOR_CREST = new THREE.Color(0xe5bd88);
-const COLOR_POI_PAD = new THREE.Color(0xd2a876);
+const COLOR_TROUGH = new THREE.Color(0xd4a66e);
+const COLOR_MID = new THREE.Color(0xdeb47e);
+const COLOR_CREST = new THREE.Color(0xe8c490);
+const COLOR_SLOPE_OCHRE = new THREE.Color(0xcfa068);
+const COLOR_POI_PAD = new THREE.Color(0xd7ae7c);
 const SCRATCH_COLOR = new THREE.Color();
+const SCRATCH_NORMAL: MutableVec3 = { x: 0, y: 1, z: 0 };
 
 /**
- * Recycles a fixed 5x5 grid of flat-shaded low-poly dune chunks around the player,
- * shifting seamlessly with FloatingOrigin without per-frame heap allocations.
+ * Recycles a fixed 5x5 grid of smooth-shaded desert dune chunks around the player,
+ * using analytical world-space surface normals and tileable procedural wind-ripple
+ * DataTextures so chunk seams and FloatingOrigin shifts remain 100% invisible.
  */
 export class TerrainChunkManager {
   private readonly slots: TerrainChunkSlot[] = [];
+  private readonly sandTextures: SandRippleTextureSet;
   private readonly material: THREE.MeshStandardMaterial;
   private readonly occupied = new Uint8Array(TOTAL_CHUNKS);
   private readonly freeSlotIndices: number[] = [];
   private lastCenterIx = Number.NaN;
   private lastCenterIz = Number.NaN;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, maxAnisotropy = 4) {
+    this.sandTextures = createSandRippleTextures(maxAnisotropy);
     this.material = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      flatShading: true,
+      map: this.sandTextures.albedoGrainMap,
+      normalMap: this.sandTextures.normalMap,
+      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughnessMap: this.sandTextures.roughnessMap,
       roughness: 0.94,
       metalness: 0.02,
     });
@@ -54,6 +68,17 @@ export class TerrainChunkManager {
       geometry.rotateX(-Math.PI / 2);
 
       const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute;
+      const normalAttr = geometry.getAttribute('normal') as THREE.BufferAttribute;
+      const uvAttr = geometry.getAttribute('uv') as THREE.BufferAttribute;
+      for (let j = 0; j < posAttr.count; j++) {
+        const lx = posAttr.getX(j);
+        const lz = posAttr.getZ(j);
+        const u = (lx / TERRAIN_CHUNK_SIZE + 0.5) * RIPPLE_UV_REPEATS;
+        const v = (0.5 - lz / TERRAIN_CHUNK_SIZE) * RIPPLE_UV_REPEATS;
+        uvAttr.setXY(j, u, v);
+      }
+      uvAttr.needsUpdate = true;
+
       const colorArray = new Float32Array(posAttr.count * 3);
       const colorAttr = new THREE.BufferAttribute(colorArray, 3);
       geometry.setAttribute('color', colorAttr);
@@ -69,6 +94,7 @@ export class TerrainChunkManager {
         mesh,
         geometry,
         posAttr,
+        normalAttr,
         colorAttr,
       });
     }
@@ -163,6 +189,9 @@ export class TerrainChunkManager {
       slot.geometry.dispose();
     }
     this.material.dispose();
+    this.sandTextures.normalMap.dispose();
+    this.sandTextures.roughnessMap.dispose();
+    this.sandTextures.albedoGrainMap.dispose();
   }
 
   private rebuildChunkSlot(
@@ -178,6 +207,7 @@ export class TerrainChunkManager {
     const baseWorldX = chunkIx * TERRAIN_CHUNK_SIZE;
     const baseWorldZ = chunkIz * TERRAIN_CHUNK_SIZE;
     const posAttr = slot.posAttr;
+    const normalAttr = slot.normalAttr;
     const colorAttr = slot.colorAttr;
 
     for (let i = 0; i < posAttr.count; i++) {
@@ -189,6 +219,9 @@ export class TerrainChunkManager {
 
       posAttr.setY(i, y);
 
+      terrain.getSurfaceNormal(wx, wz, SCRATCH_NORMAL);
+      normalAttr.setXYZ(i, SCRATCH_NORMAL.x, SCRATCH_NORMAL.y, SCRATCH_NORMAL.z);
+
       if (terrain.isNearPoi(wx, wz, -20)) {
         SCRATCH_COLOR.copy(COLOR_POI_PAD);
       } else {
@@ -198,12 +231,15 @@ export class TerrainChunkManager {
         } else {
           SCRATCH_COLOR.copy(COLOR_MID).lerp(COLOR_CREST, lerp(0, 1, (hNorm - 0.5) * 2));
         }
+        const slope = clamp((1 - SCRATCH_NORMAL.y) / 0.28, 0, 1);
+        SCRATCH_COLOR.lerp(COLOR_SLOPE_OCHRE, slope * 0.28);
       }
 
       colorAttr.setXYZ(i, SCRATCH_COLOR.r, SCRATCH_COLOR.g, SCRATCH_COLOR.b);
     }
 
     posAttr.needsUpdate = true;
+    normalAttr.needsUpdate = true;
     colorAttr.needsUpdate = true;
     slot.geometry.computeBoundingSphere();
   }

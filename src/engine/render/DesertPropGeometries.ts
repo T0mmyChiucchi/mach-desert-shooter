@@ -1,21 +1,11 @@
 import * as THREE from 'three';
-import { clamp } from '../../domain/math/Vec3.ts';
 import {
-  mergePartsAndDispose,
-  toFlatNonIndexedAndDispose,
-} from './GeometryUtils.ts';
-
-interface RingProfile {
-  y: number;
-  radius: number;
-}
-
-const COLOR_TALUS_DARK = new THREE.Color(0x6d2f1e);
-const COLOR_CLIFF_DEEP = new THREE.Color(0x9b3e24);
-const COLOR_CLIFF_TERRACOTTA = new THREE.Color(0xc2542e);
-const COLOR_LEDGE_OCHRE = new THREE.Color(0xd67442);
-const COLOR_CAP_SANDSTONE = new THREE.Color(0xe39560);
-const SCRATCH_FACE_COLOR = new THREE.Color();
+  bakeSandstoneStrataColors,
+  buildFlutedRockColumn,
+  buildJaggedSpireColumn,
+  type RingProfile,
+} from './DesertRockBuilder.ts';
+import { mergePartsAndDispose } from './GeometryUtils.ts';
 
 /**
  * Iconic flat-topped Monument Valley red-rock mesa with broad talus base, fluted vertical
@@ -54,7 +44,7 @@ export function buildMesaGeometry(): THREE.BufferGeometry {
   terrace.translate(-7.8, 0, 3.2);
 
   const merged = mergePartsAndDispose([mainBody, shoulder, terrace]);
-  return bakeSandstoneStrataColors(merged, 34);
+  return bakeSandstoneStrataColors(merged, 34, 3.8);
 }
 
 /**
@@ -82,7 +72,100 @@ export function buildButteGeometry(): THREE.BufferGeometry {
   thumb.translate(4.9, 0, 0.8);
 
   const merged = mergePartsAndDispose([spire, thumb]);
-  return bakeSandstoneStrataColors(merged, 42);
+  return bakeSandstoneStrataColors(merged, 42, 3.8);
+}
+
+/**
+ * Multi-tier jagged Monument Valley Canyon Ridge with stepped vertical ribs and
+ * serrated craggy red-orange spires.
+ */
+export function buildCanyonRidgeGeometry(): THREE.BufferGeometry {
+  const centralSpire = buildJaggedSpireColumn(
+    [
+      { y: 0, radius: 13.0 },
+      { y: 7.4, radius: 9.0 },
+      { y: 12.2, radius: 7.2 },
+      { y: 24.5, radius: 5.6 },
+      { y: 34.0, radius: 3.8 },
+      { y: 41.2, radius: 2.1 },
+    ],
+    10,
+    0.22,
+    1.7,
+    2.8,
+    4.8,
+  );
+
+  const westPeak = buildJaggedSpireColumn(
+    [
+      { y: 0, radius: 9.6 },
+      { y: 6.6, radius: 6.4 },
+      { y: 16.5, radius: 4.8 },
+      { y: 26.0, radius: 3.1 },
+      { y: 33.0, radius: 1.7 },
+    ],
+    9,
+    0.2,
+    3.9,
+    2.3,
+    4.0,
+  );
+  westPeak.rotateY(0.42);
+  westPeak.translate(-7.0, 0, -2.1);
+
+  const eastWall = buildJaggedSpireColumn(
+    [
+      { y: 0, radius: 8.6 },
+      { y: 6.0, radius: 5.8 },
+      { y: 15.0, radius: 4.2 },
+      { y: 24.0, radius: 2.7 },
+      { y: 27.5, radius: 1.8 },
+    ],
+    8,
+    0.21,
+    5.4,
+    1.9,
+    3.2,
+  );
+  eastWall.rotateY(-0.36);
+  eastWall.translate(7.6, 0, 1.8);
+
+  const frontCrag = buildJaggedSpireColumn(
+    [
+      { y: 0, radius: 6.2 },
+      { y: 5.4, radius: 4.0 },
+      { y: 13.0, radius: 2.6 },
+      { y: 18.2, radius: 1.2 },
+    ],
+    7,
+    0.2,
+    2.5,
+    1.4,
+    2.8,
+  );
+  frontCrag.translate(-2.0, 0, 5.2);
+
+  const backTalus = buildFlutedRockColumn(
+    [
+      { y: 0, radius: 7.8 },
+      { y: 6.4, radius: 5.2 },
+      { y: 11.8, radius: 3.6 },
+      { y: 13.8, radius: 3.0 },
+    ],
+    8,
+    0.18,
+    6.1,
+  );
+  backTalus.translate(3.1, 0, -4.6);
+
+  const merged = mergePartsAndDispose([
+    centralSpire,
+    westPeak,
+    eastWall,
+    frontCrag,
+    backTalus,
+  ]);
+  return bakeSandstoneStrataColors(merged, 46, 3.8);
 }
 
 /**
@@ -124,7 +207,7 @@ export function buildOutcropGeometry(): THREE.BufferGeometry {
   sideShelf.translate(2.5, 0, -0.8);
 
   const merged = mergePartsAndDispose([lowerSlab, upperSlab, sideShelf]);
-  return bakeSandstoneStrataColors(merged, 5.4);
+  return bakeSandstoneStrataColors(merged, 5.4, 1.8);
 }
 
 /**
@@ -181,155 +264,5 @@ export function buildSandstoneArchGeometry(): THREE.BufferGeometry {
     keystone,
     capSlab,
   ]);
-  return bakeSandstoneStrataColors(merged, 28.2);
-}
-
-/**
- * Lightweight 12-triangle angular desert stone geometry for single-draw-call ground scatter.
- */
-export function buildDesertPebbleGeometry(): THREE.BufferGeometry {
-  const stone = new THREE.CylinderGeometry(0.42, 0.72, 0.64, 5, 1);
-  stone.translate(0, 0.32, 0);
-
-  const pos = stone.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const angle = Math.atan2(z, x);
-    const warp = 1 + Math.sin(angle * 2 + 0.7) * 0.22 + Math.cos(angle * 3 - 0.4) * 0.12;
-    const shearX = y > 0.4 ? 0.14 : 0;
-    const tiltY = y > 0.4 ? x * 0.22 - z * 0.15 : 0;
-    pos.setXYZ(i, x * warp + shearX, y + tiltY, z * warp);
-  }
-  pos.needsUpdate = true;
-
-  return toFlatNonIndexedAndDispose(stone);
-}
-
-/**
- * Builds a flat-topped multi-ring vertical fluted rock column with deterministic
- * vertical sandstone ribs and flat top/bottom caps.
- */
-function buildFlutedRockColumn(
-  rings: readonly RingProfile[],
-  radialSegments: number,
-  fluteDepth: number,
-  seed: number,
-): THREE.BufferGeometry {
-  const ringCount = rings.length;
-  const cols = radialSegments + 1;
-  const positions: number[] = [];
-  const indices: number[] = [];
-
-  for (let r = 0; r < ringCount; r++) {
-    const { y, radius } = rings[r];
-    const hNorm = r / Math.max(1, ringCount - 1);
-    const talusFlare = hNorm < 0.25 ? 1.15 : 1.0;
-
-    for (let s = 0; s <= radialSegments; s++) {
-      const theta = (s / radialSegments) * Math.PI * 2;
-      const flute =
-        1 +
-        fluteDepth *
-          talusFlare *
-          (Math.sin(theta * 3 + seed) * 0.55 +
-            Math.cos(theta * 5 - seed * 1.7) * 0.3 +
-            Math.sin(theta * 2 + seed * 0.5) * 0.28);
-      const rad = radius * flute;
-      positions.push(Math.cos(theta) * rad, y, Math.sin(theta) * rad);
-    }
-  }
-
-  for (let r = 0; r < ringCount - 1; r++) {
-    for (let s = 0; s < radialSegments; s++) {
-      const a = r * cols + s;
-      const b = (r + 1) * cols + s;
-      const c = (r + 1) * cols + (s + 1);
-      const d = r * cols + (s + 1);
-      // Outward-facing CCW triangles (theta sweeps +X -> +Z)
-      indices.push(a, b, c);
-      indices.push(a, c, d);
-    }
-  }
-
-  // Flat plateau top cap
-  const topY = rings[ringCount - 1].y;
-  const topCenterIdx = positions.length / 3;
-  positions.push(0, topY, 0);
-  const topRingStart = (ringCount - 1) * cols;
-  for (let s = 0; s < radialSegments; s++) {
-    indices.push(topCenterIdx, topRingStart + s + 1, topRingStart + s);
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  return toFlatNonIndexedAndDispose(geo);
-}
-
-/**
- * Bakes Monument Valley geological strata into vertex colors:
- * darker warm-brown talus base -> sun-baked terracotta striated cliff walls -> lighter sandstone flat tops.
- */
-function bakeSandstoneStrataColors(
-  geo: THREE.BufferGeometry,
-  totalHeight: number,
-): THREE.BufferGeometry {
-  const flat = toFlatNonIndexedAndDispose(geo);
-  const posAttr = flat.getAttribute('position') as THREE.BufferAttribute;
-  const normalAttr = flat.getAttribute('normal') as THREE.BufferAttribute;
-  const colors = new Float32Array(posAttr.count * 3);
-
-  for (let i = 0; i < posAttr.count; i += 3) {
-    const avgY = (posAttr.getY(i) + posAttr.getY(i + 1) + posAttr.getY(i + 2)) / 3;
-    const ny = normalAttr.getY(i);
-    const nx = normalAttr.getX(i);
-    const h = clamp(avgY / Math.max(totalHeight, 1), 0, 1);
-
-    const strataWave =
-      0.5 +
-      0.34 * Math.sin(avgY * 0.78 + Math.cos(avgY * 0.31) * 1.2) +
-      0.16 * Math.sin(avgY * 2.15);
-
-    if (h < 0.24) {
-      const talusT = clamp(h / 0.24, 0, 1);
-      SCRATCH_FACE_COLOR.copy(COLOR_TALUS_DARK).lerp(COLOR_CLIFF_DEEP, talusT * 0.85);
-    } else {
-      const bandT = clamp(strataWave, 0, 1);
-      if (bandT < 0.55) {
-        SCRATCH_FACE_COLOR.copy(COLOR_CLIFF_DEEP).lerp(
-          COLOR_CLIFF_TERRACOTTA,
-          bandT / 0.55,
-        );
-      } else {
-        SCRATCH_FACE_COLOR.copy(COLOR_CLIFF_TERRACOTTA).lerp(
-          COLOR_LEDGE_OCHRE,
-          (bandT - 0.55) / 0.45,
-        );
-      }
-    }
-
-    // Lighten horizontal flat plateau caps and stepped sandstone shelves
-    if (ny > 0.62) {
-      const topMix = clamp((ny - 0.62) / 0.35, 0, 1);
-      const capTarget = h > 0.72 ? COLOR_CAP_SANDSTONE : COLOR_LEDGE_OCHRE;
-      SCRATCH_FACE_COLOR.lerp(capTarget, topMix * 0.82);
-    } else {
-      // Crisp micro-contrast between adjacent fluted cliff facets
-      const facetShade = 0.94 + clamp(nx * 0.06, -0.06, 0.06);
-      SCRATCH_FACE_COLOR.multiplyScalar(facetShade);
-    }
-
-    for (let k = 0; k < 3; k++) {
-      const idx = (i + k) * 3;
-      colors[idx] = SCRATCH_FACE_COLOR.r;
-      colors[idx + 1] = SCRATCH_FACE_COLOR.g;
-      colors[idx + 2] = SCRATCH_FACE_COLOR.b;
-    }
-  }
-
-  flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  flat.computeBoundingSphere();
-  return flat;
+  return bakeSandstoneStrataColors(merged, 28.2, 3.2);
 }
