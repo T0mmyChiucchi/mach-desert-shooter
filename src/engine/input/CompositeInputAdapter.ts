@@ -20,6 +20,10 @@ export class CompositeInputAdapter implements IInputPort {
   private touchSecondary = false;
   private touchBrake = false;
   private pendingPausePress = false;
+  private pendingSwitchLoadout = false;
+  private pendingLoadoutSlot: 0 | 1 | 2 = 0;
+  private pendingAltAction = false;
+  private lastWheelSwitchMs = 0;
   private inputMode: InputMode;
 
   private lastMouseX = 0;
@@ -30,6 +34,7 @@ export class CompositeInputAdapter implements IInputPort {
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
   private readonly onMouseDownBound: (e: MouseEvent) => void;
   private readonly onMouseUpBound: (e: MouseEvent) => void;
+  private readonly onWheelBound: (e: WheelEvent) => void;
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
   private readonly onPointerEnterBound: (e: PointerEvent) => void;
   private readonly onContextMenuBound: (e: MouseEvent) => void;
@@ -47,6 +52,7 @@ export class CompositeInputAdapter implements IInputPort {
     this.onKeyUpBound = (e) => this.handleKeyUp(e);
     this.onMouseDownBound = (e) => this.handleMouseDown(e);
     this.onMouseUpBound = (e) => this.handleMouseUp(e);
+    this.onWheelBound = (e) => this.handleWheel(e);
     this.onPointerMoveBound = (e) => this.handlePointerMove(e);
     this.onPointerEnterBound = (e) => {
       if (e.pointerType === 'mouse') {
@@ -71,6 +77,7 @@ export class CompositeInputAdapter implements IInputPort {
     window.addEventListener('blur', this.onBlurBound);
 
     this.playSurface.addEventListener('mousedown', this.onMouseDownBound);
+    this.playSurface.addEventListener('wheel', this.onWheelBound, { passive: false });
     this.playSurface.addEventListener('pointermove', this.onPointerMoveBound, { passive: true });
     this.playSurface.addEventListener('pointerenter', this.onPointerEnterBound, { passive: true });
     this.playSurface.addEventListener('contextmenu', this.onContextMenuBound);
@@ -103,6 +110,10 @@ export class CompositeInputAdapter implements IInputPort {
 
   public triggerPause(): void {
     this.pendingPausePress = true;
+  }
+
+  public triggerSwitchLoadout(): void {
+    this.pendingSwitchLoadout = !this.pendingSwitchLoadout;
   }
 
   public sample(out: InputSnapshot): void {
@@ -141,6 +152,12 @@ export class CompositeInputAdapter implements IInputPort {
       this.heldKeys.has('ShiftRight') ||
       this.mouseSecondary ||
       this.touchSecondary;
+    out.altAction = this.pendingAltAction;
+    this.pendingAltAction = false;
+    out.switchLoadout = this.pendingSwitchLoadout;
+    this.pendingSwitchLoadout = false;
+    out.selectLoadoutSlot = this.pendingLoadoutSlot;
+    this.pendingLoadoutSlot = 0;
     out.interact = this.heldKeys.has('KeyF');
     out.pausePressed = this.pendingPausePress;
     this.pendingPausePress = false;
@@ -154,6 +171,7 @@ export class CompositeInputAdapter implements IInputPort {
     window.removeEventListener('blur', this.onBlurBound);
 
     this.playSurface.removeEventListener('mousedown', this.onMouseDownBound);
+    this.playSurface.removeEventListener('wheel', this.onWheelBound);
     this.playSurface.removeEventListener('pointermove', this.onPointerMoveBound);
     this.playSurface.removeEventListener('pointerenter', this.onPointerEnterBound);
     this.playSurface.removeEventListener('contextmenu', this.onContextMenuBound);
@@ -164,6 +182,7 @@ export class CompositeInputAdapter implements IInputPort {
 
     if (
       e.code === 'Space' ||
+      e.code === 'Tab' ||
       e.code === 'ArrowUp' ||
       e.code === 'ArrowDown' ||
       e.code === 'ArrowLeft' ||
@@ -174,6 +193,18 @@ export class CompositeInputAdapter implements IInputPort {
 
     if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
       this.pendingPausePress = true;
+    }
+
+    if (!e.repeat) {
+      if (e.code === 'Tab') {
+        this.pendingSwitchLoadout = !this.pendingSwitchLoadout;
+      } else if (e.code === 'Digit1' || e.code === 'Numpad1') {
+        this.pendingLoadoutSlot = 1;
+      } else if (e.code === 'Digit2' || e.code === 'Numpad2') {
+        this.pendingLoadoutSlot = 2;
+      } else if (e.code === 'KeyF') {
+        this.pendingAltAction = true;
+      }
     }
 
     this.heldKeys.add(e.code);
@@ -196,6 +227,16 @@ export class CompositeInputAdapter implements IInputPort {
       this.mousePrimary = false;
     } else if (e.button === 2) {
       this.mouseSecondary = false;
+    }
+  }
+
+  private handleWheel(e: WheelEvent): void {
+    e.preventDefault();
+    this.inputMode = InputMode.Desktop;
+    const now = performance.now();
+    if (Math.abs(e.deltaY) >= 4 && now - this.lastWheelSwitchMs > 140) {
+      this.pendingSwitchLoadout = !this.pendingSwitchLoadout;
+      this.lastWheelSwitchMs = now;
     }
   }
 
@@ -222,6 +263,9 @@ export class CompositeInputAdapter implements IInputPort {
     this.touchPrimary = false;
     this.touchSecondary = false;
     this.touchBrake = false;
+    this.pendingSwitchLoadout = false;
+    this.pendingLoadoutSlot = 0;
+    this.pendingAltAction = false;
     this.mouseSteerNudge = 0;
     this.hasLastMouseX = false;
   }

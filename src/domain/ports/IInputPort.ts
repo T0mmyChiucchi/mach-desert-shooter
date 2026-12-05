@@ -11,6 +11,9 @@ export interface InputSnapshot {
   brake: boolean;
   primaryAction: boolean;
   secondaryAction: boolean;
+  altAction: boolean;
+  switchLoadout: boolean;
+  selectLoadoutSlot: 0 | 1 | 2;
   interact: boolean;
   pausePressed: boolean;
 }
@@ -23,6 +26,9 @@ export function createInputSnapshot(): InputSnapshot {
     brake: false,
     primaryAction: false,
     secondaryAction: false,
+    altAction: false,
+    switchLoadout: false,
+    selectLoadoutSlot: 0,
     interact: false,
     pausePressed: false,
   };

@@ -46,7 +46,11 @@ export class GameContainer implements IHudPresenter {
     this.audioEngine = new WebAudioEngine(this.simulation);
 
     this.targetOverlay = new TargetBracketOverlay(this.rootEl);
-    this.hudView = new HudView(this.rootEl, () => this.simulation.togglePause());
+    this.hudView = new HudView(
+      this.rootEl,
+      () => this.simulation.togglePause(),
+      () => this.inputAdapter.triggerSwitchLoadout(),
+    );
     this.touchView = new TouchControlsView(this.rootEl, this.inputAdapter);
     this.menuView = new MenuOverlaysView(this.rootEl, {
       onStart: () => this.simulation.startNewRun(),

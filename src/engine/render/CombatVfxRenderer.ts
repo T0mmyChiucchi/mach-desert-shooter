@@ -3,29 +3,39 @@ import type { EnemyUnit } from '../../domain/entities/EnemyUnit.ts';
 import { EnemyBehavior } from '../../domain/entities/Faction.ts';
 import type { Particle } from '../../domain/entities/Particle.ts';
 import type { Projectile } from '../../domain/entities/Projectile.ts';
-import { mergePartsAndDispose } from './GeometryUtils.ts';
+import type { HomingMissile } from '../../domain/entities/WeaponLoadout.ts';
+import {
+  buildAirInterceptorGeometry,
+  buildGroundCrawlerGeometry,
+} from './CombatMeshBuilders.ts';
+import { MissileVfxLayer } from './MissileVfxLayer.ts';
 
 const SCRATCH_DUMMY = new THREE.Object3D();
 const SCRATCH_EULER = new THREE.Euler(0, 0, 0, 'YXZ');
 const SCRATCH_COLOR = new THREE.Color();
 
 /**
- * Instanced renderer for player twin lasers, enemy plasma bolts, Raider AirInterceptors,
- * Raider GroundCrawlers, and low-poly explosion debris shards (5 draw calls total).
+ * Instanced renderer for golden-orange kinetic tracers, homing missiles + thruster plumes,
+ * darker red-orange enemy plasma bolts, Raider AirInterceptors/GroundCrawlers, and shards.
  */
 export class CombatVfxRenderer {
-  private readonly playerBoltsMesh: THREE.InstancedMesh;
+  private readonly playerBoltsCoreMesh: THREE.InstancedMesh;
+  private readonly playerBoltsGlowMesh: THREE.InstancedMesh;
+  private readonly missilesLayer: MissileVfxLayer;
   private readonly enemyBoltsMesh: THREE.InstancedMesh;
   private readonly airEnemyMesh: THREE.InstancedMesh;
   private readonly groundEnemyMesh: THREE.InstancedMesh;
   private readonly particleMesh: THREE.InstancedMesh;
 
-  private readonly boltGeo: THREE.BufferGeometry;
+  private readonly playerBoltCoreGeo: THREE.BufferGeometry;
+  private readonly playerBoltGlowGeo: THREE.BufferGeometry;
+  private readonly enemyBoltGeo: THREE.BufferGeometry;
   private readonly airEnemyGeo: THREE.BufferGeometry;
   private readonly groundEnemyGeo: THREE.BufferGeometry;
   private readonly particleGeo: THREE.BufferGeometry;
 
-  private readonly playerBoltMat: THREE.MeshBasicMaterial;
+  private readonly playerBoltCoreMat: THREE.MeshBasicMaterial;
+  private readonly playerBoltGlowMat: THREE.MeshBasicMaterial;
   private readonly enemyBoltMat: THREE.MeshBasicMaterial;
   private readonly airEnemyMat: THREE.MeshStandardMaterial;
   private readonly groundEnemyMat: THREE.MeshStandardMaterial;
@@ -34,17 +44,28 @@ export class CombatVfxRenderer {
   constructor(
     scene: THREE.Scene,
     maxPlayerBolts: number,
+    maxPlayerMissiles: number,
     maxEnemyBolts: number,
     maxEnemies: number,
     maxParticles: number,
   ) {
-    this.boltGeo = new THREE.BoxGeometry(0.45, 0.45, 7.5);
+    this.playerBoltCoreGeo = new THREE.BoxGeometry(0.36, 0.36, 9.6);
+    this.playerBoltGlowGeo = new THREE.BoxGeometry(0.82, 0.82, 12.2);
+    this.enemyBoltGeo = new THREE.BoxGeometry(0.46, 0.46, 7.4);
     this.airEnemyGeo = buildAirInterceptorGeometry();
     this.groundEnemyGeo = buildGroundCrawlerGeometry();
     this.particleGeo = new THREE.TetrahedronGeometry(0.95, 0);
 
-    this.playerBoltMat = new THREE.MeshBasicMaterial({ color: 0x56f5ff });
-    this.enemyBoltMat = new THREE.MeshBasicMaterial({ color: 0xff5226 });
+    this.playerBoltCoreMat = new THREE.MeshBasicMaterial({ color: 0xffe875, fog: false });
+    this.playerBoltGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xff8a18,
+      transparent: true,
+      opacity: 0.46,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    this.enemyBoltMat = new THREE.MeshBasicMaterial({ color: 0xff3f18 });
 
     this.airEnemyMat = new THREE.MeshStandardMaterial({
       color: 0x872f29,
@@ -60,14 +81,21 @@ export class CombatVfxRenderer {
     });
     this.particleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
-    this.playerBoltsMesh = createDynamicInstanced(
-      this.boltGeo,
-      this.playerBoltMat,
+    this.playerBoltsCoreMesh = createDynamicInstanced(
+      this.playerBoltCoreGeo,
+      this.playerBoltCoreMat,
       maxPlayerBolts,
       scene,
     );
+    this.playerBoltsGlowMesh = createDynamicInstanced(
+      this.playerBoltGlowGeo,
+      this.playerBoltGlowMat,
+      maxPlayerBolts,
+      scene,
+    );
+    this.missilesLayer = new MissileVfxLayer(scene, maxPlayerMissiles);
     this.enemyBoltsMesh = createDynamicInstanced(
-      this.boltGeo,
+      this.enemyBoltGeo,
       this.enemyBoltMat,
       maxEnemyBolts,
       scene,
@@ -91,7 +119,6 @@ export class CombatVfxRenderer {
       scene,
     );
 
-    // Pre-initialize instanceColor attribute on particleMesh before first draw
     this.particleMesh.setColorAt(0, SCRATCH_COLOR.setHex(0xff8a3d));
     if (this.particleMesh.instanceColor !== null) {
       this.particleMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -100,39 +127,69 @@ export class CombatVfxRenderer {
 
   public sync(
     playerBolts: readonly Projectile[],
+    playerMissiles: readonly HomingMissile[],
     enemyBolts: readonly Projectile[],
     enemies: readonly EnemyUnit[],
     particles: readonly Particle[],
   ): void {
-    this.syncBolts(this.playerBoltsMesh, playerBolts);
+    this.syncPlayerTracers(playerBolts);
+    this.missilesLayer.sync(playerMissiles);
     this.syncBolts(this.enemyBoltsMesh, enemyBolts);
     this.syncEnemies(enemies);
     this.syncParticles(particles);
   }
 
   public dispose(): void {
-    this.playerBoltsMesh.removeFromParent();
-    this.enemyBoltsMesh.removeFromParent();
-    this.airEnemyMesh.removeFromParent();
-    this.groundEnemyMesh.removeFromParent();
-    this.particleMesh.removeFromParent();
+    const meshes = [
+      this.playerBoltsCoreMesh,
+      this.playerBoltsGlowMesh,
+      this.enemyBoltsMesh,
+      this.airEnemyMesh,
+      this.groundEnemyMesh,
+      this.particleMesh,
+    ];
+    for (let i = 0; i < meshes.length; i++) {
+      meshes[i].removeFromParent();
+      meshes[i].dispose();
+    }
+    this.missilesLayer.dispose();
 
-    this.playerBoltsMesh.dispose();
-    this.enemyBoltsMesh.dispose();
-    this.airEnemyMesh.dispose();
-    this.groundEnemyMesh.dispose();
-    this.particleMesh.dispose();
-
-    this.boltGeo.dispose();
+    this.playerBoltCoreGeo.dispose();
+    this.playerBoltGlowGeo.dispose();
+    this.enemyBoltGeo.dispose();
     this.airEnemyGeo.dispose();
     this.groundEnemyGeo.dispose();
     this.particleGeo.dispose();
 
-    this.playerBoltMat.dispose();
+    this.playerBoltCoreMat.dispose();
+    this.playerBoltGlowMat.dispose();
     this.enemyBoltMat.dispose();
     this.airEnemyMat.dispose();
     this.groundEnemyMat.dispose();
     this.particleMat.dispose();
+  }
+
+  private syncPlayerTracers(bolts: readonly Projectile[]): void {
+    let activeCount = 0;
+    for (let i = 0; i < bolts.length; i++) {
+      const b = bolts[i];
+      if (!b.active) continue;
+
+      SCRATCH_DUMMY.position.set(b.position.x, b.position.y, b.position.z);
+      SCRATCH_EULER.set(b.pitch, b.yaw, 0, 'YXZ');
+      SCRATCH_DUMMY.quaternion.setFromEuler(SCRATCH_EULER);
+      SCRATCH_DUMMY.scale.set(1, 1, 1);
+      SCRATCH_DUMMY.updateMatrix();
+      this.playerBoltsCoreMesh.setMatrixAt(activeCount, SCRATCH_DUMMY.matrix);
+      this.playerBoltsGlowMesh.setMatrixAt(activeCount, SCRATCH_DUMMY.matrix);
+      activeCount++;
+    }
+    this.playerBoltsCoreMesh.count = activeCount;
+    this.playerBoltsGlowMesh.count = activeCount;
+    if (activeCount > 0) {
+      this.playerBoltsCoreMesh.instanceMatrix.needsUpdate = true;
+      this.playerBoltsGlowMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private syncBolts(mesh: THREE.InstancedMesh, bolts: readonly Projectile[]): void {
@@ -228,39 +285,4 @@ function createDynamicInstanced(
   mesh.count = 0;
   scene.add(mesh);
   return mesh;
-}
-
-function buildAirInterceptorGeometry(): THREE.BufferGeometry {
-  const fuselage = new THREE.ConeGeometry(1.4, 7.6, 5);
-  fuselage.rotateX(-Math.PI / 2);
-  fuselage.scale(1.25, 0.55, 1);
-
-  const wings = new THREE.BoxGeometry(8.4, 0.25, 2.2);
-  wings.translate(0, 0, 1.0);
-
-  const finLeft = new THREE.BoxGeometry(0.35, 1.9, 2.2);
-  finLeft.rotateZ(0.35);
-  finLeft.translate(-2.4, 0.7, 1.4);
-
-  const finRight = new THREE.BoxGeometry(0.35, 1.9, 2.2);
-  finRight.rotateZ(-0.35);
-  finRight.translate(2.4, 0.7, 1.4);
-
-  return mergePartsAndDispose([fuselage, wings, finLeft, finRight]);
-}
-
-function buildGroundCrawlerGeometry(): THREE.BufferGeometry {
-  const hull = new THREE.BoxGeometry(4.4, 1.4, 7.6);
-  hull.translate(0, 0, 0);
-
-  const prow = new THREE.ConeGeometry(2.4, 3.2, 4);
-  prow.rotateX(-Math.PI / 2);
-  prow.rotateZ(Math.PI / 4);
-  prow.scale(1.2, 0.5, 1);
-  prow.translate(0, -0.1, -4.4);
-
-  const turret = new THREE.BoxGeometry(2.1, 1.25, 2.5);
-  turret.translate(0, 1.15, 0.6);
-
-  return mergePartsAndDispose([hull, prow, turret]);
 }

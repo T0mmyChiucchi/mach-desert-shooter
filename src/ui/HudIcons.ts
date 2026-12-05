@@ -7,6 +7,9 @@ export function createEnemyChip(kind: 'fighter' | 'crawler' | 'walker'): {
   const chip = document.createElement('span');
   chip.className = `wave-chip wave-chip--${kind}`;
 
+  const badge = document.createElement('span');
+  badge.className = 'wave-chip-badge';
+
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 16 16');
   svg.setAttribute('class', 'wave-chip-icon');
@@ -23,12 +26,13 @@ export function createEnemyChip(kind: 'fighter' | 'crawler' | 'walker'): {
   }
   path.setAttribute('fill', 'currentColor');
   svg.appendChild(path);
+  badge.appendChild(svg);
 
   const count = document.createElement('span');
   count.className = 'wave-chip-count hud-value-mono';
   count.textContent = '0';
 
-  chip.append(svg, count);
+  chip.append(badge, count);
   return { chip, count };
 }
 
@@ -101,7 +105,7 @@ export function createScorePill(): {
 export function createTwinCannonSvg(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 28 28');
-  svg.setAttribute('class', 'weapon-badge-svg');
+  svg.setAttribute('class', 'weapon-badge-svg weapon-badge-svg--cannon');
 
   const shapes = [
     'M6 5 L9.5 5 L9.5 19 L6 19 Z',
@@ -114,5 +118,20 @@ export function createTwinCannonSvg(): SVGSVGElement {
     p.setAttribute('fill', 'currentColor');
     svg.appendChild(p);
   }
+  return svg;
+}
+
+export function createHomingMissileSvg(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 28 28');
+  svg.setAttribute('class', 'weapon-badge-svg weapon-badge-svg--missile');
+
+  const body = document.createElementNS(SVG_NS, 'path');
+  body.setAttribute(
+    'd',
+    'M14 2.5 L17.4 8.2 L17.4 13.2 L22.5 17.8 L22.5 20.8 L17.4 18.6 L17.4 21.8 L19.6 24.5 L8.4 24.5 L10.6 21.8 L10.6 18.6 L5.5 20.8 L5.5 17.8 L10.6 13.2 L10.6 8.2 Z',
+  );
+  body.setAttribute('fill', 'currentColor');
+  svg.appendChild(body);
   return svg;
 }

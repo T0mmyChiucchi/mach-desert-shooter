@@ -1,4 +1,5 @@
 import { GameState } from '../entities/Faction.ts';
+import { WeaponMode } from '../entities/WeaponLoadout.ts';
 import type { CombatCalloutKind, MachTier } from '../events/DomainEvents.ts';
 import { InputMode } from './IInputPort.ts';
 
@@ -19,6 +20,13 @@ export interface HudSnapshot {
   isAirborne: boolean;
   weaponReady: boolean;
   weaponCooldownRatio: number;
+  activeWeapon: WeaponMode;
+  missileCharges: number;
+  maxMissileCharges: number;
+  missileRechargeProgress: number;
+  missileCardFlash: number;
+  lockedEnemyId: number | null;
+  isMissileLocked: boolean;
   shield: number;
   maxShield: number;
   score: number;
@@ -60,6 +68,13 @@ export function createHudSnapshot(): HudSnapshot {
     isAirborne: false,
     weaponReady: true,
     weaponCooldownRatio: 0,
+    activeWeapon: WeaponMode.KineticCannon,
+    missileCharges: 4,
+    maxMissileCharges: 4,
+    missileRechargeProgress: 0,
+    missileCardFlash: 0,
+    lockedEnemyId: null,
+    isMissileLocked: false,
     shield: 100,
     maxShield: 100,
     score: 0,
