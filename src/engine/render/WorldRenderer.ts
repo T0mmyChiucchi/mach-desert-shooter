@@ -72,6 +72,7 @@ export class WorldRenderer {
         this.propManager.markDirty();
         this.smokePlumes.shiftOrigin(ev.dx, ev.dz);
         this.shockwaveRings.shiftOrigin(ev.dx, ev.dz);
+        this.combatRenderer.shiftOrigin(ev.dx, ev.dz);
       }),
     );
 
@@ -137,6 +138,7 @@ export class WorldRenderer {
           this.speedEffects.reset();
           this.smokePlumes.reset();
           this.shockwaveRings.reset();
+          this.combatRenderer.reset();
           this.terrainChunks.invalidate();
           this.poiLandmarks.updateOrigin(
             sim.floatingOrigin.originX,
@@ -148,6 +150,7 @@ export class WorldRenderer {
           this.speedEffects.reset();
           this.smokePlumes.reset();
           this.shockwaveRings.reset();
+          this.combatRenderer.reset();
           this.terrainChunks.invalidate();
           this.propManager.markDirty();
         }
@@ -188,6 +191,7 @@ export class WorldRenderer {
       sim.enemyBolts.items,
       sim.enemies.items,
       sim.particles.items,
+      dt,
     );
     this.smokePlumes.update(dt, sim.terrain, originX, originZ, sim.enemies.items);
 

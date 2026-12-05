@@ -2,12 +2,19 @@ import * as THREE from 'three';
 import type { HoverShip } from '../../domain/entities/HoverShip.ts';
 import { clamp, lerp } from '../../domain/math/Vec3.ts';
 import type { TerrainHeightField } from '../../domain/world/TerrainHeightField.ts';
+import { createGroundStreakMaterial } from './SpeedEffectsShaders.ts';
 
-const RADIAL_STREAK_COUNT = 56;
-const GROUND_STREAK_COUNT = 28;
+const RADIAL_STREAK_COUNT = 84;
+const GROUND_STREAK_COUNT = 64;
 
-const COLOR_SKY_GOLD = new THREE.Color(0xfff5d4);
-const COLOR_SAND_AMBER = new THREE.Color(0xff9e3d);
+const COLOR_SKY_GOLD = new THREE.Color(0xfff8de);
+const COLOR_SAND_AMBER = new THREE.Color(0xff9e38);
+const GROUND_PALETTE: readonly THREE.Color[] = [
+  new THREE.Color(0x2a170c), // dark-espresso
+  new THREE.Color(0xc9541c), // burnt-orange
+  new THREE.Color(0xdfa964), // golden-tan
+];
+
 const SCRATCH_COLOR = new THREE.Color();
 const SCRATCH_POS = new THREE.Vector3();
 const SCRATCH_FWD = new THREE.Vector3();
@@ -20,7 +27,7 @@ const SCRATCH_MAT = new THREE.Matrix4();
 
 interface RadialStreakSlot {
   angle: number;
-  radialDist: number;
+  frustumRadius: number;
   zDepth: number;
   speedMult: number;
   thickness: number;
@@ -38,37 +45,11 @@ interface GroundStreakSlot {
   widthScale: number;
 }
 
-const GROUND_RIBBON_VERT = `
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  vec4 localPos = vec4(position, 1.0);
-  #ifdef USE_INSTANCING
-    localPos = instanceMatrix * localPos;
-  #endif
-  gl_Position = projectionMatrix * modelViewMatrix * localPos;
-}
-`;
-
-const GROUND_RIBBON_FRAG = `
-varying vec2 vUv;
-uniform vec3 uColor;
-uniform float uOpacity;
-
-void main() {
-  float across = sin(vUv.x * 3.14159265);
-  float along = sin(vUv.y * 3.14159265);
-  float alpha = across * across * pow(along, 0.72) * uOpacity;
-  if (alpha < 0.004) discard;
-  gl_FragColor = vec4(uColor * (1.1 + along * 0.45) * alpha, alpha);
-}
-`;
-
 /**
- * Lightweight 2-draw-call supersonic speed-streak system (Mach 3-6):
- * 1) Camera-aligned radial peripheral speed lines (white-gold in sky, amber low near sand).
- * 2) World-anchored ground-skimming amber-gold streak ribbons over the desert floor.
- * Automatically disables rendering (count = 0) below Mach 2.6 or during BURNOUT braking.
+ * 2-draw-call supersonic speed-streak system (Mach 2.6-6):
+ * 1) Peripheral frustum radial speed lines leaving center ship & reticle clear.
+ * 2) Non-additive alternating dark-espresso, burnt-orange, and golden-tan ground streaks.
+ * Holds draw calls at 0 below Mach 2.6 and dissolves immediately on BURNOUT braking.
  */
 export class SpeedEffectsRenderer {
   private readonly radialGeo: THREE.BoxGeometry;
@@ -83,13 +64,14 @@ export class SpeedEffectsRenderer {
 
   private rngState = 738192643;
   private smoothedIntensity = 0;
+  private groundDissolve = 1;
 
   constructor(scene: THREE.Scene) {
     this.radialGeo = new THREE.BoxGeometry(1, 1, 1);
     this.radialMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.75,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
@@ -111,28 +93,17 @@ export class SpeedEffectsRenderer {
     for (let i = 0; i < RADIAL_STREAK_COUNT; i++) {
       const band = i / RADIAL_STREAK_COUNT;
       this.radialSlots.push({
-        angle: band * Math.PI * 2 + (this.nextRandom() - 0.5) * 0.25,
-        radialDist: 9.5 + this.nextRandom() * 14.5,
-        zDepth: this.nextRandom() * 88,
-        speedMult: 0.85 + this.nextRandom() * 0.5,
-        thickness: 0.036 + this.nextRandom() * 0.042,
+        angle: band * Math.PI * 2 + (this.nextRandom() - 0.5) * 0.22,
+        frustumRadius: 0.68 + this.nextRandom() * 0.38,
+        zDepth: 18 + this.nextRandom() * 78,
+        speedMult: 0.85 + this.nextRandom() * 0.55,
+        thickness: 0.044 + this.nextRandom() * 0.052,
       });
     }
 
     this.groundGeo = new THREE.PlaneGeometry(1, 1);
     this.groundGeo.rotateX(-Math.PI / 2);
-    this.groundMat = new THREE.ShaderMaterial({
-      vertexShader: GROUND_RIBBON_VERT,
-      fragmentShader: GROUND_RIBBON_FRAG,
-      uniforms: {
-        uColor: { value: new THREE.Color(0xffb547) },
-        uOpacity: { value: 0 },
-      },
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false,
-    });
+    this.groundMat = createGroundStreakMaterial();
     this.groundMesh = new THREE.InstancedMesh(
       this.groundGeo,
       this.groundMat,
@@ -141,6 +112,13 @@ export class SpeedEffectsRenderer {
     this.groundMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.groundMesh.frustumCulled = false;
     this.groundMesh.count = 0;
+    this.groundMesh.renderOrder = 1;
+    for (let i = 0; i < GROUND_STREAK_COUNT; i++) {
+      this.groundMesh.setColorAt(i, GROUND_PALETTE[i % GROUND_PALETTE.length]);
+    }
+    if (this.groundMesh.instanceColor !== null) {
+      this.groundMesh.instanceColor.needsUpdate = true;
+    }
     scene.add(this.groundMesh);
 
     for (let i = 0; i < GROUND_STREAK_COUNT; i++) {
@@ -152,15 +130,16 @@ export class SpeedEffectsRenderer {
         worldZ: 0,
         pitch: 0,
         yaw: 0,
-        lateralOffset: side * (5.5 + this.nextRandom() * 38),
-        lengthScale: 0.75 + this.nextRandom() * 0.7,
-        widthScale: 0.45 + this.nextRandom() * 0.55,
+        lateralOffset: side * (5.2 + Math.pow(this.nextRandom(), 1.2) * 54),
+        lengthScale: 0.72 + this.nextRandom() * 0.75,
+        widthScale: 0.65 + this.nextRandom() * 1.25,
       });
     }
   }
 
   public reset(): void {
     this.smoothedIntensity = 0;
+    this.groundDissolve = 1;
     this.radialMesh.count = 0;
     this.groundMesh.count = 0;
     for (let i = 0; i < this.groundSlots.length; i++) {
@@ -176,16 +155,25 @@ export class SpeedEffectsRenderer {
     originZ: number,
     dt: number,
   ): void {
-    const rawWarp = clamp((ship.machNumber - 2.6) / (5.6 - 2.6), 0, 1);
-    const targetIntensity = ship.isBurnout || ship.isBraking ? rawWarp * 0.15 : rawWarp;
-    const rate = targetIntensity > this.smoothedIntensity ? 5.5 : 10.5;
+    const braking = ship.isBurnout || ship.isBraking;
+    const rawWarp = clamp((ship.machNumber - 2.6) / (5.8 - 2.6), 0, 1);
+    const targetIntensity = braking ? 0 : rawWarp;
+    const rate = braking ? 20.0 : targetIntensity > this.smoothedIntensity ? 6.0 : 11.0;
     this.smoothedIntensity = lerp(
       this.smoothedIntensity,
       targetIntensity,
       1 - Math.exp(-rate * dt),
     );
 
-    if (this.smoothedIntensity <= 0.015) {
+    const targetDissolve = braking ? 0 : 1;
+    const dissolveRate = braking ? 24.0 : 7.0;
+    this.groundDissolve = lerp(
+      this.groundDissolve,
+      targetDissolve,
+      1 - Math.exp(-dissolveRate * dt),
+    );
+
+    if (this.smoothedIntensity <= 0.012) {
       this.radialMesh.count = 0;
       this.groundMesh.count = 0;
       return;
@@ -213,30 +201,32 @@ export class SpeedEffectsRenderer {
     dt: number,
   ): void {
     const activeCount = Math.max(
-      8,
-      Math.round(lerp(12, RADIAL_STREAK_COUNT, intensity)),
+      10,
+      Math.round(lerp(14, RADIAL_STREAK_COUNT, intensity)),
     );
-    const streakLen = lerp(6.5, 29, intensity);
-    const rushSpeed = Math.max(380, ship.speed * 0.48);
+    const streakLen = lerp(8.0, 32.0, intensity);
+    const rushSpeed = Math.max(400, ship.speed * 0.58);
+    const halfTanY = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    const halfTanX = halfTanY * Math.max(camera.aspect, 0.45);
 
     SCRATCH_FWD.set(0, 0, -1).applyQuaternion(camera.quaternion);
     SCRATCH_RIGHT.set(1, 0, 0).applyQuaternion(camera.quaternion);
     SCRATCH_UP.set(0, 1, 0).applyQuaternion(camera.quaternion);
 
-    this.radialMat.opacity = lerp(0.24, 0.78, intensity);
+    this.radialMat.opacity = lerp(0.24, 0.88, Math.pow(intensity, 0.85));
 
     for (let i = 0; i < activeCount; i++) {
       const slot = this.radialSlots[i];
       slot.zDepth -= rushSpeed * slot.speedMult * dt;
-      if (slot.zDepth < -4) {
-        slot.zDepth = 72 + this.nextRandom() * 20;
-        slot.radialDist = 9.5 + this.nextRandom() * 14.5;
+      if (slot.zDepth < 18) {
+        slot.zDepth = 76 + this.nextRandom() * 20;
+        slot.frustumRadius = 0.68 + this.nextRandom() * 0.38;
       }
 
       const cosA = Math.cos(slot.angle);
       const sinA = Math.sin(slot.angle);
-      const rx = cosA * slot.radialDist;
-      const ry = sinA * slot.radialDist * 0.68;
+      const rx = cosA * slot.frustumRadius * halfTanX * slot.zDepth;
+      const ry = sinA * slot.frustumRadius * halfTanY * slot.zDepth;
 
       SCRATCH_POS.copy(camera.position)
         .addScaledVector(SCRATCH_RIGHT, rx)
@@ -247,8 +237,7 @@ export class SpeedEffectsRenderer {
       SCRATCH_MAT.compose(SCRATCH_POS, camera.quaternion, SCRATCH_SCALE);
       this.radialMesh.setMatrixAt(i, SCRATCH_MAT);
 
-      // White-gold in sky/upper periphery, warm sand-amber low near ground
-      const groundTint = clamp((-sinA + 0.1) * 0.75, 0, 1);
+      const groundTint = clamp((-sinA + 0.12) * 0.78, 0, 1);
       SCRATCH_COLOR.copy(COLOR_SKY_GOLD).lerp(COLOR_SAND_AMBER, groundTint);
       this.radialMesh.setColorAt(i, SCRATCH_COLOR);
     }
@@ -267,15 +256,16 @@ export class SpeedEffectsRenderer {
     originZ: number,
     intensity: number,
   ): void {
-    const groundIntensity = clamp((intensity - 0.12) / 0.88, 0, 1);
-    if (groundIntensity <= 0.01) {
+    const machRamp = clamp((ship.machNumber - 3.1) / (5.8 - 3.1), 0, 1);
+    const groundIntensity = machRamp * clamp(intensity * 1.4, 0, 1) * this.groundDissolve;
+    if (groundIntensity <= 0.015) {
       this.groundMesh.count = 0;
       return;
     }
 
     const activeCount = Math.max(
-      6,
-      Math.round(lerp(8, GROUND_STREAK_COUNT, groundIntensity)),
+      10,
+      Math.round(lerp(12, GROUND_STREAK_COUNT, groundIntensity)),
     );
 
     const speed = Math.max(ship.speed, 1);
@@ -287,9 +277,9 @@ export class SpeedEffectsRenderer {
 
     const shipWorldX = ship.position.x + originX;
     const shipWorldZ = ship.position.z + originZ;
-    const ribbonBaseLen = lerp(18, 56, groundIntensity);
+    const ribbonBaseLen = lerp(22, 118, groundIntensity);
 
-    this.groundMat.uniforms.uOpacity.value = lerp(0.18, 0.62, groundIntensity);
+    this.groundMat.uniforms.uOpacity.value = lerp(0.16, 0.78, Math.pow(groundIntensity, 0.85));
 
     for (let i = 0; i < activeCount; i++) {
       const slot = this.groundSlots[i];
@@ -298,15 +288,15 @@ export class SpeedEffectsRenderer {
       const along = dx * dirX + dz * dirZ;
       const distSq = dx * dx + dz * dz;
 
-      if (!slot.initialized || along < -32 || distSq > 160 * 160) {
+      if (!slot.initialized || along < -48 || distSq > 280 * 280) {
         slot.initialized = true;
-        const spawnAhead = 55 + this.nextRandom() * 80;
+        const spawnAhead = 45 + this.nextRandom() * 195;
         slot.worldX = shipWorldX + dirX * spawnAhead + rightX * slot.lateralOffset;
         slot.worldZ = shipWorldZ + dirZ * spawnAhead + rightZ * slot.lateralOffset;
         const gUnder = terrain.getHeight(slot.worldX, slot.worldZ);
-        const gAhead = terrain.getHeight(slot.worldX + dirX * 10, slot.worldZ + dirZ * 10);
+        const gAhead = terrain.getHeight(slot.worldX + dirX * 14, slot.worldZ + dirZ * 14);
         slot.worldY = gUnder + 0.55;
-        slot.pitch = clamp(Math.atan2(gAhead - gUnder, 10), -0.35, 0.35);
+        slot.pitch = clamp(Math.atan2(gAhead - gUnder, 14), -0.35, 0.35);
         slot.yaw = travelYaw;
       }
 
