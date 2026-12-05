@@ -11,7 +11,20 @@ interface ShockwaveSlot {
   readonly material: THREE.ShaderMaterial;
 }
 
+interface StompRingSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  age: number;
+  duration: number;
+  maxRadius: number;
+  readonly mesh: THREE.Mesh;
+  readonly material: THREE.ShaderMaterial;
+}
+
 const POOL_SIZE = 3;
+const STOMP_POOL_SIZE = 4;
 
 const RING_VERT = `
 varying vec2 vUv;
@@ -43,32 +56,22 @@ void main() {
 `;
 
 /**
- * Renders soft-edged luminous full-viewport shockwave halo rings centered on the ship
- * whenever a Mach 1-6 barrier is broken, zero-allocating via a 3-slot quad pool.
+ * Renders both Mach 1-6 camera-facing shockwave halo rings and world-space
+ * Walker STOMP ground shockwave rings without heap allocations.
  */
 export class ShockwaveRingManager {
   private readonly geometry: THREE.PlaneGeometry;
+  private readonly stompGeometry: THREE.PlaneGeometry;
   private readonly slots: ShockwaveSlot[] = [];
+  private readonly stompSlots: StompRingSlot[] = [];
 
   constructor(scene: THREE.Scene) {
     this.geometry = new THREE.PlaneGeometry(2, 2);
+    this.stompGeometry = new THREE.PlaneGeometry(2, 2);
+    this.stompGeometry.rotateX(-Math.PI / 2);
 
     for (let i = 0; i < POOL_SIZE; i++) {
-      const material = new THREE.ShaderMaterial({
-        vertexShader: RING_VERT,
-        fragmentShader: RING_FRAG,
-        uniforms: {
-          uColor: { value: new THREE.Color(0x90f7ff) },
-          uProgress: { value: 0 },
-          uIntensity: { value: 1 },
-        },
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        depthTest: false,
-        fog: false,
-      });
-
+      const material = createRingShaderMaterial(0x90f7ff, false);
       const mesh = new THREE.Mesh(this.geometry, material);
       mesh.visible = false;
       mesh.frustumCulled = false;
@@ -84,6 +87,27 @@ export class ShockwaveRingManager {
         material,
       });
     }
+
+    for (let i = 0; i < STOMP_POOL_SIZE; i++) {
+      const material = createRingShaderMaterial(0xff8c29, true);
+      const mesh = new THREE.Mesh(this.stompGeometry, material);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 4;
+      scene.add(mesh);
+
+      this.stompSlots.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        age: 0,
+        duration: 0.85,
+        maxRadius: 115,
+        mesh,
+        material,
+      });
+    }
   }
 
   public trigger(tier: MachBreakTier): void {
@@ -93,9 +117,7 @@ export class ShockwaveRingManager {
         target = this.slots[i];
         break;
       }
-      if (this.slots[i].age > target.age) {
-        target = this.slots[i];
-      }
+      if (this.slots[i].age > target.age) target = this.slots[i];
     }
 
     target.active = true;
@@ -119,6 +141,52 @@ export class ShockwaveRingManager {
     target.mesh.visible = true;
   }
 
+  public triggerGroundStomp(x: number, y: number, z: number, blastRadius: number): void {
+    let target = this.stompSlots[0];
+    for (let i = 0; i < this.stompSlots.length; i++) {
+      if (!this.stompSlots[i].active) {
+        target = this.stompSlots[i];
+        break;
+      }
+      if (this.stompSlots[i].age > target.age) target = this.stompSlots[i];
+    }
+
+    target.active = true;
+    target.x = x;
+    target.y = y + 0.85;
+    target.z = z;
+    target.age = 0;
+    target.duration = 0.85;
+    target.maxRadius = blastRadius * 1.12;
+    (target.material.uniforms.uColor.value as THREE.Color).setHex(0xff8c29);
+    target.material.uniforms.uIntensity.value = 1.45;
+    target.material.uniforms.uProgress.value = 0;
+    target.mesh.position.set(target.x, target.y, target.z);
+    target.mesh.scale.setScalar(8);
+    target.mesh.visible = true;
+  }
+
+  public shiftOrigin(dx: number, dz: number): void {
+    for (let i = 0; i < this.stompSlots.length; i++) {
+      const slot = this.stompSlots[i];
+      if (!slot.active) continue;
+      slot.x -= dx;
+      slot.z -= dz;
+      slot.mesh.position.set(slot.x, slot.y, slot.z);
+    }
+  }
+
+  public reset(): void {
+    for (let i = 0; i < this.slots.length; i++) {
+      this.slots[i].active = false;
+      this.slots[i].mesh.visible = false;
+    }
+    for (let i = 0; i < this.stompSlots.length; i++) {
+      this.stompSlots[i].active = false;
+      this.stompSlots[i].mesh.visible = false;
+    }
+  }
+
   public update(shipPos: Vec3, camera: THREE.PerspectiveCamera, dt: number): void {
     for (let i = 0; i < this.slots.length; i++) {
       const slot = this.slots[i];
@@ -132,7 +200,6 @@ export class ShockwaveRingManager {
         continue;
       }
 
-      // Ease-out expansion sweeps briskly past the ship across the full screen
       const eased = 1 - Math.pow(1 - t, 2.2);
       const radius = 3.2 + eased * slot.maxRadius;
 
@@ -141,15 +208,60 @@ export class ShockwaveRingManager {
       slot.mesh.scale.setScalar(radius);
       slot.material.uniforms.uProgress.value = eased;
     }
+
+    for (let i = 0; i < this.stompSlots.length; i++) {
+      const slot = this.stompSlots[i];
+      if (!slot.active) continue;
+
+      slot.age += dt;
+      const t = slot.age / slot.duration;
+      if (t >= 1) {
+        slot.active = false;
+        slot.mesh.visible = false;
+        continue;
+      }
+
+      const eased = 1 - Math.pow(1 - t, 1.8);
+      const radius = 8 + eased * slot.maxRadius;
+      slot.mesh.position.set(slot.x, slot.y, slot.z);
+      slot.mesh.scale.setScalar(radius);
+      slot.material.uniforms.uProgress.value = eased;
+    }
   }
 
   public dispose(): void {
     for (let i = 0; i < this.slots.length; i++) {
-      const slot = this.slots[i];
-      slot.mesh.removeFromParent();
-      slot.material.dispose();
+      this.slots[i].mesh.removeFromParent();
+      this.slots[i].material.dispose();
+    }
+    for (let i = 0; i < this.stompSlots.length; i++) {
+      this.stompSlots[i].mesh.removeFromParent();
+      this.stompSlots[i].material.dispose();
     }
     this.slots.length = 0;
+    this.stompSlots.length = 0;
     this.geometry.dispose();
+    this.stompGeometry.dispose();
   }
+}
+
+function createRingShaderMaterial(
+  colorHex: number,
+  depthTest: boolean,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: RING_VERT,
+    fragmentShader: RING_FRAG,
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+      uProgress: { value: 0 },
+      uIntensity: { value: 1 },
+    },
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest,
+    side: depthTest ? THREE.DoubleSide : THREE.FrontSide,
+    fog: false,
+  });
 }

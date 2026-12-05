@@ -8,6 +8,7 @@ export type Faction = (typeof Faction)[keyof typeof Faction];
 export const EnemyBehavior = {
   AirInterceptor: 'AirInterceptor',
   GroundCrawler: 'GroundCrawler',
+  GiantWalker: 'GiantWalker',
 } as const;
 export type EnemyBehavior = (typeof EnemyBehavior)[keyof typeof EnemyBehavior];
 

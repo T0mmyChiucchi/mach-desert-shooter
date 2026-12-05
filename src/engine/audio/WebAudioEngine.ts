@@ -1,14 +1,18 @@
 import type { Simulation } from '../../application/Simulation.ts';
-import { GameState } from '../../domain/entities/Faction.ts';
+import { EnemyBehavior, GameState } from '../../domain/entities/Faction.ts';
 import { HOVER_SHIP_CONFIG } from '../../domain/entities/HoverShip.ts';
 import { clamp, lerp, smoothstep } from '../../domain/math/Vec3.ts';
 import {
   buildNoiseBuffer,
   playBurnoutWhoosh,
+  playCriticalHit,
   playExplosion,
   playLaserZap,
   playShieldHit,
   playSonicBoom,
+  playWalkerExplosion,
+  playWalkerStomp,
+  playWaveCleared,
 } from './CombatAudioEffects.ts';
 
 /**
@@ -68,9 +72,42 @@ export class WebAudioEngine {
     );
 
     this.unsubscribes.push(
-      sim.eventBus.on('EnemyDestroyed', () => {
+      sim.eventBus.on('EnemyDamaged', (ev) => {
+        if (ev.isCritical && this.isReady()) {
+          playCriticalHit(this.ctx!, this.masterGain!);
+        }
+      }),
+    );
+
+    this.unsubscribes.push(
+      sim.eventBus.on('EnemyDestroyed', (ev) => {
         if (this.isReady() && this.noiseBuffer !== null) {
-          playExplosion(this.ctx!, this.masterGain!, this.noiseBuffer);
+          if (ev.behavior === EnemyBehavior.GiantWalker) {
+            playWalkerExplosion(this.ctx!, this.masterGain!, this.noiseBuffer);
+          } else {
+            playExplosion(this.ctx!, this.masterGain!, this.noiseBuffer);
+          }
+        }
+      }),
+    );
+
+    this.unsubscribes.push(
+      sim.eventBus.on('WalkerStompTriggered', (ev) => {
+        if (this.isReady() && this.noiseBuffer !== null) {
+          playWalkerStomp(
+            this.ctx!,
+            this.masterGain!,
+            this.noiseBuffer,
+            ev.distanceToPlayer,
+          );
+        }
+      }),
+    );
+
+    this.unsubscribes.push(
+      sim.eventBus.on('WaveCleared', () => {
+        if (this.isReady()) {
+          playWaveCleared(this.ctx!, this.masterGain!);
         }
       }),
     );

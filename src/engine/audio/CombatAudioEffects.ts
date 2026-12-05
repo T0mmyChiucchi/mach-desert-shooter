@@ -137,6 +137,124 @@ export function playBurnoutWhoosh(
   src.stop(now + 0.4);
 }
 
+export function playWalkerExplosion(
+  ctx: AudioContext,
+  masterGain: GainNode,
+  noiseBuffer: AudioBuffer,
+): void {
+  const now = ctx.currentTime;
+
+  const sub = ctx.createOscillator();
+  const subGain = ctx.createGain();
+  sub.type = 'sine';
+  sub.frequency.setValueAtTime(102, now);
+  sub.frequency.exponentialRampToValueAtTime(22, now + 0.92);
+  subGain.gain.setValueAtTime(0.68, now);
+  subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+  sub.connect(subGain);
+  subGain.connect(masterGain);
+  sub.start(now);
+  sub.stop(now + 0.98);
+
+  const crunch = ctx.createOscillator();
+  const crunchGain = ctx.createGain();
+  crunch.type = 'sawtooth';
+  crunch.frequency.setValueAtTime(185, now);
+  crunch.frequency.exponentialRampToValueAtTime(38, now + 0.48);
+  crunchGain.gain.setValueAtTime(0.32, now);
+  crunchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+  crunch.connect(crunchGain);
+  crunchGain.connect(masterGain);
+  crunch.start(now);
+  crunch.stop(now + 0.52);
+
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(1350, now);
+  filter.frequency.exponentialRampToValueAtTime(75, now + 0.85);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.55, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.88);
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(masterGain);
+  src.start(now);
+  src.stop(now + 0.9);
+}
+
+export function playWalkerStomp(
+  ctx: AudioContext,
+  masterGain: GainNode,
+  noiseBuffer: AudioBuffer,
+  distanceMeters: number,
+): void {
+  if (distanceMeters > 760) return;
+  const atten = Math.max(0.14, 1 - distanceMeters / 760);
+  const now = ctx.currentTime;
+
+  const thump = ctx.createOscillator();
+  const thumpGain = ctx.createGain();
+  thump.type = 'sine';
+  thump.frequency.setValueAtTime(118, now);
+  thump.frequency.exponentialRampToValueAtTime(24, now + 0.55);
+  thumpGain.gain.setValueAtTime(0.62 * atten, now);
+  thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+  thump.connect(thumpGain);
+  thumpGain.connect(masterGain);
+  thump.start(now);
+  thump.stop(now + 0.6);
+
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(620, now);
+  filter.frequency.exponentialRampToValueAtTime(85, now + 0.45);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.38 * atten, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(masterGain);
+  src.start(now);
+  src.stop(now + 0.5);
+}
+
+export function playCriticalHit(ctx: AudioContext, masterGain: GainNode): void {
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(1320, now);
+  osc.frequency.exponentialRampToValueAtTime(620, now + 0.09);
+  gain.gain.setValueAtTime(0.24, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+  osc.connect(gain);
+  gain.connect(masterGain);
+  osc.start(now);
+  osc.stop(now + 0.11);
+}
+
+export function playWaveCleared(ctx: AudioContext, masterGain: GainNode): void {
+  const now = ctx.currentTime;
+  const notes = [523.25, 659.25, 783.99];
+  for (let i = 0; i < notes.length; i++) {
+    const start = now + i * 0.08;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(notes[i], start);
+    gain.gain.setValueAtTime(0.14, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(start);
+    osc.stop(start + 0.3);
+  }
+}
+
 export function playShieldHit(ctx: AudioContext, masterGain: GainNode): void {
   const now = ctx.currentTime;
   const osc = ctx.createOscillator();

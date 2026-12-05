@@ -50,14 +50,14 @@ export class MenuOverlaysView {
     this.statsEl = document.createElement('div');
     this.statsEl.className = 'overlay-stats';
     const sScore = createStatBox('SCORE');
-    const sKills = createStatBox('RAIDERS');
+    const sWave = createStatBox('WAVE');
     const sMach = createStatBox('PEAK MACH');
-    const sDist = createStatBox('DISTANCE');
+    const sBest = createStatBox('BEST WAVE');
     this.statScoreEl = sScore.val;
-    this.statKillsEl = sKills.val;
+    this.statKillsEl = sWave.val;
     this.statMachEl = sMach.val;
-    this.statDistEl = sDist.val;
-    this.statsEl.append(sScore.box, sKills.box, sMach.box, sDist.box);
+    this.statDistEl = sBest.val;
+    this.statsEl.append(sScore.box, sWave.box, sMach.box, sBest.box);
 
     this.controlsEl = document.createElement('div');
     this.controlsEl.className = 'overlay-controls-grid';
@@ -110,9 +110,9 @@ export class MenuOverlaysView {
 
     if (state === GameState.GameOver || state === GameState.Paused) {
       this.statScoreEl.textContent = `${snapshot.score}`;
-      this.statKillsEl.textContent = `${snapshot.kills}`;
+      this.statKillsEl.textContent = `${snapshot.waveNumber}`;
       this.statMachEl.textContent = snapshot.peakMach.toFixed(2);
-      this.statDistEl.textContent = `${snapshot.distanceKm.toFixed(1)} km`;
+      this.statDistEl.textContent = `W${snapshot.bestWave} · ${snapshot.bestScore}`;
     }
   }
 

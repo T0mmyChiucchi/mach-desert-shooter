@@ -1,5 +1,6 @@
 import type { Simulation } from '../../application/Simulation.ts';
-import { GameState } from '../../domain/entities/Faction.ts';
+import { EnemyBehavior, GameState } from '../../domain/entities/Faction.ts';
+import type { ITargetBracketPresenter } from '../../domain/ports/ITargetBracketPresenter.ts';
 import { ChaseCameraRig } from './ChaseCameraRig.ts';
 import { CombatVfxRenderer } from './CombatVfxRenderer.ts';
 import { DesertSceneSetup } from './DesertSceneSetup.ts';
@@ -9,28 +10,35 @@ import { ShipRenderer } from './ShipRenderer.ts';
 import { ShockwaveRingManager } from './ShockwaveRingManager.ts';
 import { SmokePlumeRenderer } from './SmokePlumeRenderer.ts';
 import { SpeedEffectsRenderer } from './SpeedEffectsRenderer.ts';
+import { TargetProjector } from './TargetProjector.ts';
 import { TerrainChunkManager } from './TerrainChunkManager.ts';
+import { WalkerRenderer } from './WalkerRenderer.ts';
 
 /**
  * Coordinates Three.js rendering by reading continuous 60-120 Hz simulation state directly
- * and subscribing to discrete FloatingOriginShifted / MachBarrierBroken / DriftBurnout events.
+ * and subscribing to discrete FloatingOriginShifted / MachBarrierBroken / DriftBurnout /
+ * WalkerStompTriggered / EnemyDestroyed events.
  */
 export class WorldRenderer {
+  private readonly container: HTMLElement;
   private readonly sceneSetup: DesertSceneSetup;
   private readonly terrainChunks: TerrainChunkManager;
   private readonly propManager: PropInstanceManager;
   private readonly poiLandmarks: PoiLandmarkManager;
   private readonly shipRenderer: ShipRenderer;
+  private readonly walkerRenderer: WalkerRenderer;
   private readonly shockwaveRings: ShockwaveRingManager;
   private readonly speedEffects: SpeedEffectsRenderer;
   private readonly combatRenderer: CombatVfxRenderer;
   private readonly smokePlumes: SmokePlumeRenderer;
+  private readonly targetProjector = new TargetProjector();
   private readonly cameraRig = new ChaseCameraRig();
   private readonly unsubscribes: Array<() => void> = [];
 
   private elapsed = 0;
 
   constructor(container: HTMLElement, sim: Simulation) {
+    this.container = container;
     this.sceneSetup = new DesertSceneSetup(container);
     this.terrainChunks = new TerrainChunkManager(this.sceneSetup.scene);
     this.propManager = new PropInstanceManager(this.sceneSetup.scene);
@@ -39,6 +47,7 @@ export class WorldRenderer {
       sim.terrain.getPoiRegistry(),
     );
     this.shipRenderer = new ShipRenderer(this.sceneSetup.scene);
+    this.walkerRenderer = new WalkerRenderer(this.sceneSetup.scene);
     this.shockwaveRings = new ShockwaveRingManager(this.sceneSetup.scene);
     this.speedEffects = new SpeedEffectsRenderer(this.sceneSetup.scene);
     this.combatRenderer = new CombatVfxRenderer(
@@ -57,24 +66,7 @@ export class WorldRenderer {
         this.poiLandmarks.updateOrigin(ev.originX, ev.originZ);
         this.propManager.markDirty();
         this.smokePlumes.shiftOrigin(ev.dx, ev.dz);
-      }),
-    );
-
-    this.unsubscribes.push(
-      sim.eventBus.on('EnemyDestroyed', (ev) => {
-        this.smokePlumes.triggerWreckPlume(ev.x, ev.y, ev.z, ev.behavior);
-      }),
-    );
-
-    this.unsubscribes.push(
-      sim.eventBus.on('EnemyDamaged', (ev) => {
-        this.smokePlumes.triggerDamageSmoke(
-          ev.x,
-          ev.y,
-          ev.z,
-          ev.healthRemaining,
-          ev.maxHealth,
-        );
+        this.shockwaveRings.shiftOrigin(ev.dx, ev.dz);
       }),
     );
 
@@ -100,11 +92,40 @@ export class WorldRenderer {
     );
 
     this.unsubscribes.push(
+      sim.eventBus.on('EnemyDestroyed', (ev) => {
+        this.smokePlumes.triggerWreckPlume(ev.x, ev.y, ev.z, ev.behavior);
+        if (ev.behavior === EnemyBehavior.GiantWalker) {
+          this.cameraRig.triggerWalkerDestroyShake();
+        }
+      }),
+    );
+
+    this.unsubscribes.push(
+      sim.eventBus.on('EnemyDamaged', (ev) => {
+        this.smokePlumes.triggerDamageSmoke(
+          ev.x,
+          ev.y,
+          ev.z,
+          ev.healthRemaining,
+          ev.maxHealth,
+        );
+      }),
+    );
+
+    this.unsubscribes.push(
+      sim.eventBus.on('WalkerStompTriggered', (ev) => {
+        this.shockwaveRings.triggerGroundStomp(ev.x, ev.y, ev.z, ev.radius);
+        this.cameraRig.triggerStompShake(ev.distanceToPlayer);
+      }),
+    );
+
+    this.unsubscribes.push(
       sim.eventBus.on('GameStateChanged', (ev) => {
         if (ev.next === GameState.Playing && ev.previous !== GameState.Paused) {
           this.cameraRig.reset();
           this.speedEffects.reset();
           this.smokePlumes.reset();
+          this.shockwaveRings.reset();
           this.terrainChunks.invalidate();
           this.poiLandmarks.updateOrigin(
             sim.floatingOrigin.originX,
@@ -115,6 +136,7 @@ export class WorldRenderer {
           this.cameraRig.reset();
           this.speedEffects.reset();
           this.smokePlumes.reset();
+          this.shockwaveRings.reset();
           this.terrainChunks.invalidate();
           this.propManager.markDirty();
         }
@@ -122,15 +144,19 @@ export class WorldRenderer {
     );
   }
 
-  public sync(sim: Simulation, rawDt: number): void {
+  public sync(
+    sim: Simulation,
+    rawDt: number,
+    targetPresenter?: ITargetBracketPresenter,
+  ): void {
     const dt = Math.min(Math.max(rawDt, 0), 0.05);
     this.elapsed += dt;
 
     const ship = sim.ship;
     const originX = sim.floatingOrigin.originX;
     const originZ = sim.floatingOrigin.originZ;
+    const state = sim.stateMachine.getState();
 
-    // Terrain chunk recycling + instanced prop matrix updates
     this.terrainChunks.sync(
       ship.position.x,
       ship.position.z,
@@ -143,21 +169,20 @@ export class WorldRenderer {
     );
     this.propManager.flushIfDirty(originX, originZ);
 
-    // Player hover-ship & combat pools
     this.shipRenderer.sync(ship, sim.terrain, originX, originZ, dt, this.elapsed);
+    this.walkerRenderer.sync(sim.enemies.items, sim.terrain, originX, originZ, this.elapsed);
     this.combatRenderer.sync(
       sim.playerBolts.items,
       sim.enemyBolts.items,
       sim.enemies.items,
       sim.particles.items,
     );
-    this.smokePlumes.update(dt, sim.terrain, originX, originZ);
+    this.smokePlumes.update(dt, sim.terrain, originX, originZ, sim.enemies.items);
 
-    // Drift-aware dynamic chase camera, speed streaks, shockwaves & horizon roll
     this.cameraRig.update(
       this.sceneSetup.camera,
       ship,
-      sim.stateMachine.getState(),
+      state,
       sim.terrain,
       originX,
       originZ,
@@ -165,9 +190,22 @@ export class WorldRenderer {
       this.elapsed,
     );
     this.shockwaveRings.update(ship.position, this.sceneSetup.camera, dt);
-    if (sim.stateMachine.getState() === GameState.Playing) {
+    if (state === GameState.Playing) {
       this.speedEffects.sync(ship, this.sceneSetup.camera, sim.terrain, originX, originZ, dt);
     }
+
+    if (targetPresenter !== undefined) {
+      this.targetProjector.projectAndRender(
+        this.sceneSetup.camera,
+        ship.position,
+        sim.enemies.items,
+        this.container.clientWidth,
+        this.container.clientHeight,
+        state === GameState.Playing,
+        targetPresenter,
+      );
+    }
+
     this.sceneSetup.syncSkyAnchor();
     this.sceneSetup.render();
   }
@@ -182,6 +220,7 @@ export class WorldRenderer {
     this.propManager.dispose();
     this.poiLandmarks.dispose();
     this.shipRenderer.dispose();
+    this.walkerRenderer.dispose();
     this.shockwaveRings.dispose();
     this.speedEffects.dispose();
     this.combatRenderer.dispose();

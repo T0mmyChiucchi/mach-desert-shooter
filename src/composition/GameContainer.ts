@@ -5,13 +5,15 @@ import { InputMode } from '../domain/ports/IInputPort.ts';
 import { WebAudioEngine } from '../engine/audio/WebAudioEngine.ts';
 import { CompositeInputAdapter } from '../engine/input/CompositeInputAdapter.ts';
 import { WorldRenderer } from '../engine/render/WorldRenderer.ts';
+import { LocalStorageRecordStore } from '../engine/storage/LocalStorageRecordStore.ts';
 import { HudView } from '../ui/HudView.ts';
 import { MenuOverlaysView } from '../ui/MenuOverlaysView.ts';
+import { TargetBracketOverlay } from '../ui/TargetBracketOverlay.ts';
 import { TouchControlsView } from '../ui/TouchControlsView.ts';
 
 /**
  * Composition root wiring Domain, Application Simulation, Three.js Renderer,
- * Input Adapter, Web Audio Synthesizer, and Responsive HUD/Touch views.
+ * Input Adapter, Web Audio Synthesizer, and Responsive Minimal HUD/Touch views.
  */
 export class GameContainer implements IHudPresenter {
   private readonly rootEl: HTMLDivElement;
@@ -19,6 +21,7 @@ export class GameContainer implements IHudPresenter {
   private readonly worldRenderer: WorldRenderer;
   private readonly inputAdapter: CompositeInputAdapter;
   private readonly audioEngine: WebAudioEngine;
+  private readonly targetOverlay: TargetBracketOverlay;
   private readonly hudView: HudView;
   private readonly touchView: TouchControlsView;
   private readonly menuView: MenuOverlaysView;
@@ -35,13 +38,14 @@ export class GameContainer implements IHudPresenter {
     this.rootEl.className = 'game-root';
     mountEl.replaceChildren(this.rootEl);
 
-    this.simulation = new Simulation();
+    this.simulation = new Simulation(new LocalStorageRecordStore());
     this.worldRenderer = new WorldRenderer(this.rootEl, this.simulation);
 
     const canvas = this.rootEl.querySelector('.game-canvas') as HTMLElement;
     this.inputAdapter = new CompositeInputAdapter(canvas);
     this.audioEngine = new WebAudioEngine(this.simulation);
 
+    this.targetOverlay = new TargetBracketOverlay(this.rootEl);
     this.hudView = new HudView(this.rootEl, () => this.simulation.togglePause());
     this.touchView = new TouchControlsView(this.rootEl, this.inputAdapter);
     this.menuView = new MenuOverlaysView(this.rootEl, {
@@ -74,7 +78,7 @@ export class GameContainer implements IHudPresenter {
       this.lastTimeMs = nowMs;
 
       this.simulation.step(dt, this.inputAdapter, this);
-      this.worldRenderer.sync(this.simulation, dt);
+      this.worldRenderer.sync(this.simulation, dt, this.targetOverlay);
       this.audioEngine.sync(this.simulation);
 
       this.rafId = requestAnimationFrame(tick);
@@ -104,6 +108,7 @@ export class GameContainer implements IHudPresenter {
     document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.removeEventListener('blur', this.onWindowBlurBound);
 
+    this.targetOverlay.dispose();
     this.hudView.dispose();
     this.touchView.dispose();
     this.menuView.dispose();

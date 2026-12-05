@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WALKER_CONFIG, type EnemyUnit } from '../../domain/entities/EnemyUnit.ts';
 import { EnemyBehavior } from '../../domain/entities/Faction.ts';
 import { clamp, lerp } from '../../domain/math/Vec3.ts';
 import type { TerrainHeightField } from '../../domain/world/TerrainHeightField.ts';
@@ -27,6 +28,7 @@ export class SmokePlumeRenderer {
   private readonly flashMat: THREE.MeshBasicMaterial;
   private readonly puffMesh: THREE.InstancedMesh;
   private readonly flashMesh: THREE.InstancedMesh;
+  private readonly walkerSmokeTimers = new Float32Array(48);
 
   constructor(scene: THREE.Scene) {
     this.puffGeo = new THREE.IcosahedronGeometry(1, 1);
@@ -70,18 +72,20 @@ export class SmokePlumeRenderer {
     z: number,
     behavior: EnemyBehavior,
   ): void {
+    const isWalker = behavior === EnemyBehavior.GiantWalker;
     const isAir = behavior === EnemyBehavior.AirInterceptor;
-    this.pool.spawnFlash(x, y, z, isAir ? 7.4 : 9.2, 0.36);
+    const burstCount = isWalker ? 16 : 6;
+    this.spawnFlashBurst(x, y, z, isWalker, isAir);
 
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < burstCount; i++) {
       this.pool.spawnPuff(
-        x + (this.pool.nextRandom() - 0.5) * 3.8,
-        y + (this.pool.nextRandom() - 0.3) * 2.4,
-        z + (this.pool.nextRandom() - 0.5) * 3.8,
-        2.6 + this.pool.nextRandom() * 2.1,
-        10 + this.pool.nextRandom() * 9,
-        3.8 + this.pool.nextRandom() * 1.9,
-        i < 2,
+        x + (this.pool.nextRandom() - 0.5) * (isWalker ? 12 : 3.8),
+        y + (this.pool.nextRandom() - 0.3) * (isWalker ? 6 : 2.4),
+        z + (this.pool.nextRandom() - 0.5) * (isWalker ? 12 : 3.8),
+        (isWalker ? 4.4 : 2.6) + this.pool.nextRandom() * (isWalker ? 3.2 : 2.1),
+        (isWalker ? 14 : 10) + this.pool.nextRandom() * 10,
+        (isWalker ? 5.2 : 3.8) + this.pool.nextRandom() * 2.1,
+        i < (isWalker ? 5 : 2),
       );
     }
 
@@ -90,13 +94,29 @@ export class SmokePlumeRenderer {
     emitter.x = x;
     emitter.y = y;
     emitter.z = z;
-    emitter.vy = isAir ? -3.5 : 0;
-    emitter.gravity = isAir ? 26 : 0;
+    emitter.vy = isAir || isWalker ? -3.5 : 0;
+    emitter.gravity = isAir || isWalker ? 26 : 0;
     emitter.age = 0;
-    emitter.duration = 2.75;
+    emitter.duration = isWalker ? 5.5 : 2.75;
     emitter.emitCooldown = 0.08;
-    emitter.emitInterval = 0.11;
-    emitter.puffScale = isAir ? 3.2 : 3.9;
+    emitter.emitInterval = isWalker ? 0.14 : 0.11;
+    emitter.puffScale = isWalker ? 5.2 : isAir ? 3.2 : 3.9;
+  }
+
+  private spawnFlashBurst(
+    x: number,
+    y: number,
+    z: number,
+    isWalker: boolean,
+    isAir: boolean,
+  ): void {
+    if (!isWalker) {
+      this.pool.spawnFlash(x, y, z, isAir ? 7.4 : 9.2, 0.36);
+      return;
+    }
+    this.pool.spawnFlash(x, y, z, 22, 0.55);
+    this.pool.spawnFlash(x + 5, y + 3, z - 4, 15, 0.42);
+    this.pool.spawnFlash(x - 5, y - 2, z + 4, 16, 0.48);
   }
 
   public triggerDamageSmoke(
@@ -127,6 +147,7 @@ export class SmokePlumeRenderer {
 
   public reset(): void {
     this.pool.reset();
+    this.walkerSmokeTimers.fill(0);
     this.puffMesh.count = 0;
     this.flashMesh.count = 0;
   }
@@ -136,10 +157,36 @@ export class SmokePlumeRenderer {
     terrain: TerrainHeightField,
     originX: number,
     originZ: number,
+    enemies?: readonly EnemyUnit[],
   ): void {
+    if (enemies !== undefined) {
+      this.emitDamagedWalkerSmoke(dt, enemies);
+    }
     this.stepEmitters(dt, terrain, originX, originZ);
     this.stepPuffs(dt);
     this.stepFlashes(dt);
+  }
+
+  private emitDamagedWalkerSmoke(dt: number, enemies: readonly EnemyUnit[]): void {
+    for (let i = 0; i < enemies.length && i < this.walkerSmokeTimers.length; i++) {
+      const e = enemies[i];
+      if (!e.active || e.behavior !== EnemyBehavior.GiantWalker) continue;
+      if (e.health > e.maxHealth * WALKER_CONFIG.smokeHpRatio) continue;
+
+      this.walkerSmokeTimers[i] -= dt;
+      if (this.walkerSmokeTimers[i] <= 0) {
+        this.walkerSmokeTimers[i] = 0.17;
+        this.pool.spawnPuff(
+          e.position.x + (this.pool.nextRandom() - 0.5) * 6.5,
+          e.position.y + 3.2,
+          e.position.z + (this.pool.nextRandom() - 0.5) * 6.5,
+          3.1 + this.pool.nextRandom() * 1.9,
+          14 + this.pool.nextRandom() * 6,
+          4.5 + this.pool.nextRandom() * 1.4,
+          this.pool.nextRandom() < 0.18,
+        );
+      }
+    }
   }
 
   public dispose(): void {
