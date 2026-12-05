@@ -40,7 +40,11 @@ export class WorldRenderer {
   constructor(container: HTMLElement, sim: Simulation) {
     this.container = container;
     this.sceneSetup = new DesertSceneSetup(container);
-    this.terrainChunks = new TerrainChunkManager(this.sceneSetup.scene);
+    const maxAnisotropy = Math.min(
+      this.sceneSetup.renderer.capabilities.getMaxAnisotropy(),
+      4,
+    );
+    this.terrainChunks = new TerrainChunkManager(this.sceneSetup.scene, maxAnisotropy);
     this.propManager = new PropInstanceManager(this.sceneSetup.scene);
     this.poiLandmarks = new PoiLandmarkManager(
       this.sceneSetup.scene,
