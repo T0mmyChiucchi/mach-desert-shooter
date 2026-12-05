@@ -57,6 +57,7 @@ export class WorldRenderer {
     this.combatRenderer = new CombatVfxRenderer(
       this.sceneSetup.scene,
       sim.playerBolts.items.length,
+      sim.playerMissiles.items.length,
       sim.enemyBolts.items.length,
       sim.enemies.items.length,
       sim.particles.items.length,
@@ -113,6 +114,12 @@ export class WorldRenderer {
           ev.healthRemaining,
           ev.maxHealth,
         );
+      }),
+    );
+
+    this.unsubscribes.push(
+      sim.eventBus.on('MissileDirectHit', (ev) => {
+        this.smokePlumes.triggerDamageSmoke(ev.x, ev.y, ev.z, 0, 1);
       }),
     );
 
@@ -177,6 +184,7 @@ export class WorldRenderer {
     this.walkerRenderer.sync(sim.enemies.items, sim.terrain, originX, originZ, this.elapsed);
     this.combatRenderer.sync(
       sim.playerBolts.items,
+      sim.playerMissiles.items,
       sim.enemyBolts.items,
       sim.enemies.items,
       sim.particles.items,
@@ -207,6 +215,7 @@ export class WorldRenderer {
         this.container.clientHeight,
         state === GameState.Playing,
         targetPresenter,
+        ship.lockedEnemyId,
       );
     }
 

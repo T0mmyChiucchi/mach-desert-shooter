@@ -14,12 +14,13 @@ interface MarkerDomSlot {
   visible: boolean;
   lastKind: TargetMarkerKind;
   lastStomp: boolean;
+  lastLocked: boolean;
   lastDistText: string;
 }
 
 /**
- * Renders 3D projected world-space enemy brackets and an off-screen directional edge
- * chevron using a fixed pool of pre-allocated DOM elements and GPU transform updates.
+ * Renders 3D projected corner-cut L-brackets with lock-on diamond indicators and a
+ * persistent off-screen Giant Walker directional edge chevron using pooled DOM nodes.
  */
 export class TargetBracketOverlay implements ITargetBracketPresenter {
   private readonly layer: HTMLDivElement;
@@ -40,9 +41,7 @@ export class TargetBracketOverlay implements ITargetBracketPresenter {
       const root = document.createElement('div');
       root.className = 'target-marker is-hidden';
 
-      const box = document.createElement('span');
-      box.className = 'target-marker-box target-marker-box--fighter';
-
+      const box = createCornerBracketBox();
       const distEl = document.createElement('span');
       distEl.className = 'target-marker-dist';
 
@@ -56,6 +55,7 @@ export class TargetBracketOverlay implements ITargetBracketPresenter {
         visible: false,
         lastKind: 'fighter',
         lastStomp: false,
+        lastLocked: false,
         lastDistText: '',
       });
     }
@@ -99,10 +99,16 @@ export class TargetBracketOverlay implements ITargetBracketPresenter {
       if (slot.lastKind !== datum.kind) {
         slot.lastKind = datum.kind;
         slot.box.className = `target-marker-box target-marker-box--${datum.kind}`;
+        if (slot.lastStomp) slot.box.classList.add('is-stomp');
+        if (slot.lastLocked) slot.box.classList.add('is-locked');
       }
       if (slot.lastStomp !== datum.isStompActive) {
         slot.lastStomp = datum.isStompActive;
         slot.box.classList.toggle('is-stomp', datum.isStompActive);
+      }
+      if (slot.lastLocked !== datum.isLocked) {
+        slot.lastLocked = datum.isLocked;
+        slot.box.classList.toggle('is-locked', datum.isLocked);
       }
 
       slot.root.style.transform = `translate3d(${datum.screenX.toFixed(1)}px, ${datum.screenY.toFixed(1)}px, 0)`;
@@ -145,6 +151,23 @@ export class TargetBracketOverlay implements ITargetBracketPresenter {
   public dispose(): void {
     this.layer.remove();
   }
+}
+
+function createCornerBracketBox(): HTMLSpanElement {
+  const box = document.createElement('span');
+  box.className = 'target-marker-box target-marker-box--fighter';
+
+  const corners = ['tl', 'tr', 'bl', 'br'];
+  for (let i = 0; i < corners.length; i++) {
+    const corner = document.createElement('span');
+    corner.className = `tm-c tm-${corners[i]}`;
+    box.appendChild(corner);
+  }
+
+  const lockDiamond = document.createElement('span');
+  lockDiamond.className = 'tm-lock';
+  box.appendChild(lockDiamond);
+  return box;
 }
 
 function formatDistance(meters: number): string {

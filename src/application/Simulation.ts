@@ -15,9 +15,10 @@ import {
   type Projectile,
 } from '../domain/entities/Projectile.ts';
 import {
-  createHoverStepResult,
-  stepHoverShip,
-} from '../domain/physics/HoverPhysics.ts';
+  createHomingMissileSlot,
+  type HomingMissile,
+} from '../domain/entities/WeaponLoadout.ts';
+import { createHoverStepResult, stepHoverShip } from '../domain/physics/HoverPhysics.ts';
 import type { IHudPresenter } from '../domain/ports/IHudPresenter.ts';
 import {
   createInputSnapshot,
@@ -65,6 +66,9 @@ export class Simulation {
   public readonly playerBolts = new FixedPool<Projectile>(64, () =>
     createProjectileSlot(ProjectileOwner.Player),
   );
+  public readonly playerMissiles = new FixedPool<HomingMissile>(16, () =>
+    createHomingMissileSlot(),
+  );
   public readonly enemyBolts = new FixedPool<Projectile>(56, () =>
     createProjectileSlot(ProjectileOwner.Enemy),
   );
@@ -81,6 +85,9 @@ export class Simulation {
 
   private accumulator = 0;
   private menuCruiseTime = 0;
+  private pendingSwitchLoadout = false;
+  private pendingLoadoutSlot: 0 | 1 | 2 = 0;
+  private pendingAltAction = false;
 
   constructor(recordStore: IRecordStore = NOOP_RECORD_STORE) {
     this.waveSystem = new WaveSystem(recordStore);
@@ -142,6 +149,7 @@ export class Simulation {
     }
 
     const state = this.stateMachine.getState();
+    this.latchCombatPulses(state);
 
     if (state === GameState.Playing || state === GameState.Menu) {
       this.accumulator += dt;
@@ -174,66 +182,77 @@ export class Simulation {
 
   private fixedUpdate(dt: number, state: GameState): void {
     if (state === GameState.Menu) {
-      this.menuCruiseTime += dt;
-      this.menuAutopilotInput.moveX = Math.sin(this.menuCruiseTime * 0.28) * 0.28;
-      this.menuAutopilotInput.moveY = 0.78;
-      this.menuAutopilotInput.strafeX = 0;
-      this.menuAutopilotInput.brake = false;
-      this.menuAutopilotInput.primaryAction = false;
-      this.menuAutopilotInput.secondaryAction = false;
-
-      stepHoverShip(
-        this.shipState,
-        this.menuAutopilotInput,
-        this.terrain,
-        this.floatingOrigin.originX,
-        this.floatingOrigin.originZ,
-        dt,
-        this.hoverStepResult,
-      );
-
-      this.floatingOrigin.maybeShift(
-        this.ship,
-        this.enemies,
-        this.playerBolts,
-        this.enemyBolts,
-        this.particles,
-      );
+      this.stepMenuAutopilot(dt);
       return;
     }
 
     const activeShip = this.getActiveVehicle();
     if (activeShip === null) return;
 
-    stepHoverShip(
-      activeShip,
-      this.inputSnapshot,
-      this.terrain,
-      this.floatingOrigin.originX,
-      this.floatingOrigin.originZ,
-      dt,
-      this.hoverStepResult,
-    );
+    const originX = this.floatingOrigin.originX;
+    const originZ = this.floatingOrigin.originZ;
+    stepHoverShip(activeShip, this.inputSnapshot, this.terrain, originX, originZ, dt, this.hoverStepResult);
 
     this.player.distanceTraveled += this.hoverStepResult.distanceDelta;
-    const currentMach = activeShip.machNumber;
-    if (currentMach > this.player.peakMach) {
-      this.player.peakMach = currentMach;
+    if (activeShip.machNumber > this.player.peakMach) {
+      this.player.peakMach = activeShip.machNumber;
+    }
+    this.emitStepEvents(activeShip);
+
+    this.enemySystem.update(
+      dt, activeShip, this.enemies, this.enemyBolts, this.particles,
+      this.combatSystem.particleSystem, this.terrain, originX, originZ, this.eventBus,
+    );
+
+    this.inputSnapshot.switchLoadout = this.pendingSwitchLoadout;
+    this.inputSnapshot.selectLoadoutSlot = this.pendingLoadoutSlot;
+    this.inputSnapshot.altAction = this.pendingAltAction;
+    this.clearPendingCombatPulses();
+
+    this.combatSystem.update(
+      dt, this.player, activeShip, this.inputSnapshot, this.enemies,
+      this.playerBolts, this.playerMissiles, this.enemyBolts, this.particles,
+      this.terrain, originX, originZ, this.eventBus,
+    );
+
+    this.waveSystem.update(
+      dt, activeShip, this.player, this.enemies, this.terrain, originX, originZ, this.eventBus,
+    );
+    if (activeShip.shield <= 0) {
+      this.stateMachine.transition(GameState.GameOver);
+      return;
     }
 
+    this.floatingOrigin.maybeShift(
+      activeShip, this.enemies, this.playerBolts, this.enemyBolts, this.playerMissiles, this.particles,
+    );
+  }
+
+  private stepMenuAutopilot(dt: number): void {
+    this.menuCruiseTime += dt;
+    this.menuAutopilotInput.moveX = Math.sin(this.menuCruiseTime * 0.28) * 0.28;
+    this.menuAutopilotInput.moveY = 0.78;
+    stepHoverShip(
+      this.shipState, this.menuAutopilotInput, this.terrain,
+      this.floatingOrigin.originX, this.floatingOrigin.originZ, dt, this.hoverStepResult,
+    );
+    this.floatingOrigin.maybeShift(
+      this.ship, this.enemies, this.playerBolts, this.enemyBolts, this.playerMissiles, this.particles,
+    );
+  }
+
+  private emitStepEvents(activeShip: HoverShip): void {
     if (this.hoverStepResult.machJustBroken) {
       const startTier = this.hoverStepResult.machBreakFromTier + 1;
-      const endTier = this.hoverStepResult.machBreakToTier;
-      for (let t = startTier; t <= endTier; t++) {
+      for (let t = startTier; t <= this.hoverStepResult.machBreakToTier; t++) {
         this.eventBus.emit({
           type: 'MachBarrierBroken',
           tier: t as MachBreakTier,
           speed: activeShip.speed,
-          mach: currentMach,
+          mach: activeShip.machNumber,
         });
       }
     }
-
     if (this.hoverStepResult.burnoutTriggered) {
       this.eventBus.emit({
         type: 'DriftBurnout',
@@ -241,68 +260,28 @@ export class Simulation {
         slipAngleRad: activeShip.slipAngleRad,
       });
     }
+  }
 
-    this.enemySystem.update(
-      dt,
-      activeShip,
-      this.enemies,
-      this.enemyBolts,
-      this.particles,
-      this.combatSystem.particleSystem,
-      this.terrain,
-      this.floatingOrigin.originX,
-      this.floatingOrigin.originZ,
-      this.eventBus,
-    );
-
-    this.combatSystem.update(
-      dt,
-      this.player,
-      activeShip,
-      this.inputSnapshot,
-      this.enemies,
-      this.playerBolts,
-      this.enemyBolts,
-      this.particles,
-      this.terrain,
-      this.floatingOrigin.originX,
-      this.floatingOrigin.originZ,
-      this.eventBus,
-    );
-
-    if (activeShip.shield <= 0) {
-      this.waveSystem.update(
-        dt,
-        activeShip,
-        this.player,
-        this.enemies,
-        this.terrain,
-        this.floatingOrigin.originX,
-        this.floatingOrigin.originZ,
-        this.eventBus,
-      );
-      this.stateMachine.transition(GameState.GameOver);
+  private latchCombatPulses(state: GameState): void {
+    if (state !== GameState.Playing) {
+      this.clearPendingCombatPulses();
       return;
     }
+    if (this.inputSnapshot.selectLoadoutSlot !== 0) {
+      this.pendingLoadoutSlot = this.inputSnapshot.selectLoadoutSlot;
+      this.pendingSwitchLoadout = false;
+    } else if (this.inputSnapshot.switchLoadout) {
+      this.pendingSwitchLoadout = !this.pendingSwitchLoadout;
+    }
+    if (this.inputSnapshot.altAction) {
+      this.pendingAltAction = true;
+    }
+  }
 
-    this.waveSystem.update(
-      dt,
-      activeShip,
-      this.player,
-      this.enemies,
-      this.terrain,
-      this.floatingOrigin.originX,
-      this.floatingOrigin.originZ,
-      this.eventBus,
-    );
-
-    this.floatingOrigin.maybeShift(
-      activeShip,
-      this.enemies,
-      this.playerBolts,
-      this.enemyBolts,
-      this.particles,
-    );
+  private clearPendingCombatPulses(): void {
+    this.pendingSwitchLoadout = false;
+    this.pendingLoadoutSlot = 0;
+    this.pendingAltAction = false;
   }
 
   private getActiveVehicle(): MutableHoverShip | null {
@@ -322,11 +301,13 @@ export class Simulation {
     resetPlayer(this.player, this.ship.id);
     this.enemies.resetAll();
     this.playerBolts.resetAll();
+    this.playerMissiles.resetAll();
     this.enemyBolts.resetAll();
     this.particles.resetAll();
     this.enemySystem.reset();
     this.combatSystem.reset();
     this.waveSystem.reset(this.shipState, this.player);
+    this.clearPendingCombatPulses();
     this.accumulator = 0;
   }
 }

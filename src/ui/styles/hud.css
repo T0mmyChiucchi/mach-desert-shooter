@@ -169,14 +169,14 @@ body,
 .wave-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   font-size: 12px;
   font-weight: 800;
   transition: opacity 150ms ease;
 }
 
 .wave-chip.is-zero {
-  opacity: 0.32;
+  opacity: 0.34;
 }
 
 .wave-chip--fighter {
@@ -191,9 +191,33 @@ body,
   color: #ff5a36;
 }
 
+.wave-chip-badge {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+}
+
+.wave-chip--fighter .wave-chip-badge {
+  background: rgba(88, 216, 255, 0.16);
+  border-color: rgba(88, 216, 255, 0.42);
+}
+
+.wave-chip--crawler .wave-chip-badge {
+  background: rgba(255, 188, 66, 0.16);
+  border-color: rgba(255, 188, 66, 0.42);
+}
+
+.wave-chip--walker .wave-chip-badge {
+  background: rgba(255, 90, 54, 0.2);
+  border-color: rgba(255, 90, 54, 0.5);
+}
+
 .wave-chip-icon {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   display: block;
 }
 
@@ -324,6 +348,10 @@ body,
   opacity: 1;
 }
 
+.hud-reticle.is-locked::before {
+  border-color: rgba(255, 214, 92, 0.92);
+}
+
 .hud-reticle::before,
 .hud-reticle::after {
   content: '';
@@ -441,6 +469,20 @@ body,
     0 0 26px rgba(255, 224, 130, 0.5);
 }
 
+.hud-combat-callout.is-lock {
+  color: #d6fbff;
+  text-shadow:
+    0 2px 14px rgba(87, 242, 255, 0.86),
+    0 0 24px rgba(255, 202, 74, 0.45);
+}
+
+.hud-combat-callout.is-direct-hit {
+  color: #ffe8a6;
+  text-shadow:
+    0 2px 16px rgba(255, 146, 36, 0.94),
+    0 0 28px rgba(255, 216, 94, 0.72);
+}
+
 .hud-burnout-callout {
   position: absolute;
   left: 50%;
@@ -490,62 +532,113 @@ body,
   gap: 4px;
 }
 
-.weapon-heat-pips {
+.weapon-charge-pips {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 3px;
-  width: 50px;
+  width: 52px;
 }
 
-.weapon-pip {
-  height: 4px;
+.weapon-charge-pip {
+  position: relative;
+  height: 5px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.16);
-  transition: background-color 80ms linear;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(87, 242, 255, 0.22);
+  overflow: hidden;
+  transition: border-color 90ms ease, box-shadow 90ms ease;
 }
 
-.weapon-pip.is-lit {
-  background: #ffba3b;
-  box-shadow: 0 0 6px rgba(255, 186, 59, 0.55);
+.weapon-charge-pip-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: rgba(87, 242, 255, 0.48);
+  transition: transform 60ms linear, background-color 90ms ease;
 }
 
-.weapon-pip.is-lit.is-boosting {
+.weapon-charge-pip.is-charging {
+  border-color: rgba(87, 242, 255, 0.46);
+}
+
+.weapon-charge-pip.is-full {
+  border-color: rgba(87, 242, 255, 0.9);
+  box-shadow: 0 0 7px rgba(87, 242, 255, 0.65);
+}
+
+.weapon-charge-pip.is-full .weapon-charge-pip-fill {
   background: var(--hud-cyan);
-  box-shadow: 0 0 7px rgba(87, 242, 255, 0.7);
-}
-
-.weapon-pip.is-overheat {
-  background: var(--hud-danger);
-  box-shadow: 0 0 7px rgba(255, 79, 59, 0.75);
 }
 
 .weapon-badge {
-  width: 50px;
-  height: 50px;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: none;
+  padding: 0;
+  min-width: 52px;
+  min-height: 52px;
+  width: 52px;
+  height: 52px;
   border-radius: 10px;
-  background: rgba(16, 18, 22, 0.62);
-  border: 1.5px solid rgba(255, 194, 72, 0.45);
+  background: rgba(22, 26, 32, 0.78);
+  border: 1.5px solid rgba(164, 176, 190, 0.46);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   display: grid;
   place-items: center;
-  color: #ffc857;
-  transition: border-color 80ms ease, color 80ms ease, box-shadow 80ms ease;
+  color: #dce4ee;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+  transition:
+    border-color 110ms ease,
+    background-color 110ms ease,
+    color 110ms ease,
+    box-shadow 110ms ease,
+    transform 80ms ease;
 }
 
-.weapon-badge.is-ready {
-  border-color: rgba(255, 198, 74, 0.85);
-  box-shadow: 0 0 12px rgba(255, 186, 59, 0.25);
+.weapon-badge:active {
+  transform: scale(0.94);
 }
 
-.weapon-badge.is-firing {
-  border-color: rgba(87, 242, 255, 0.9);
-  color: var(--hud-cyan);
+.weapon-badge.is-cannon.is-firing {
+  border-color: rgba(255, 198, 74, 0.88);
+  color: #ffcf66;
+  box-shadow: 0 0 11px rgba(255, 174, 66, 0.32);
+}
+
+.weapon-badge.is-missile {
+  background: rgba(38, 24, 10, 0.78);
+  border-color: rgba(255, 198, 66, 0.92);
+  color: #ffd66b;
+  box-shadow: 0 0 14px rgba(255, 184, 56, 0.38);
+}
+
+.weapon-badge.is-missile.is-locked {
+  border-color: #ffe388;
+  box-shadow: 0 0 18px rgba(255, 204, 72, 0.56);
+}
+
+.weapon-badge.is-missile.is-empty {
+  border-color: rgba(255, 168, 56, 0.45);
+  color: rgba(255, 214, 107, 0.48);
+}
+
+.weapon-badge.is-flash {
+  border-color: #fff2b2;
+  box-shadow: 0 0 20px rgba(255, 206, 72, 0.75);
 }
 
 .weapon-badge-svg {
   width: 26px;
   height: 26px;
+  grid-area: 1 / 1;
+}
+
+.weapon-badge.is-cannon .weapon-badge-svg--missile,
+.weapon-badge.is-missile .weapon-badge-svg--cannon {
+  display: none;
 }
 
 .hud-micro-stats {
@@ -593,6 +686,31 @@ body,
   color: #e6fff2;
 }
 
+.hud-micro-boost-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.hud-micro-boost-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: #ffba3b;
+  border-radius: 999px;
+  transition: transform 60ms linear, background-color 100ms ease;
+}
+
+.hud-micro-boost-fill.is-boosting {
+  background: var(--hud-cyan);
+}
+
+.hud-micro-boost-fill.is-overheat {
+  background: var(--hud-danger);
+}
+
 .hud-micro-speed {
   font-size: 12px;
   font-weight: 800;
@@ -637,35 +755,109 @@ body,
   display: none;
 }
 
+@keyframes target-lock-pulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+
 .target-marker-box {
   position: absolute;
+  left: -12px;
+  top: -12px;
+  width: 24px;
+  height: 24px;
+  color: rgba(255, 102, 62, 0.92);
+}
+
+.target-marker-box--crawler {
   left: -10px;
   top: -10px;
   width: 20px;
   height: 20px;
-  border: 1.5px solid rgba(255, 110, 82, 0.88);
-  border-radius: 2px;
-  box-shadow: 0 0 8px rgba(255, 92, 58, 0.36);
-}
-
-.target-marker-box--crawler {
-  border-color: rgba(255, 188, 66, 0.9);
-  transform: rotate(45deg) scale(0.84);
+  color: rgba(255, 188, 66, 0.92);
 }
 
 .target-marker-box--walker {
-  left: -16px;
-  top: -16px;
-  width: 32px;
-  height: 32px;
-  border-width: 2px;
-  border-color: rgba(255, 90, 54, 0.96);
-  box-shadow: 0 0 12px rgba(255, 86, 48, 0.5);
+  left: -18px;
+  top: -18px;
+  width: 36px;
+  height: 36px;
+  color: rgba(255, 80, 44, 0.98);
+}
+
+.tm-c {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-color: currentColor;
+  border-style: solid;
+  border-width: 0;
+}
+
+.target-marker-box--walker .tm-c {
+  width: 10px;
+  height: 10px;
+}
+
+.tm-tl {
+  left: 0;
+  top: 0;
+  border-top-width: 2px;
+  border-left-width: 2px;
+}
+
+.tm-tr {
+  right: 0;
+  top: 0;
+  border-top-width: 2px;
+  border-right-width: 2px;
+}
+
+.tm-bl {
+  left: 0;
+  bottom: 0;
+  border-bottom-width: 2px;
+  border-left-width: 2px;
+}
+
+.tm-br {
+  right: 0;
+  bottom: 0;
+  border-bottom-width: 2px;
+  border-right-width: 2px;
+}
+
+.tm-lock {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  margin-top: -4px;
+  border: 1.5px solid #ffe47a;
+  transform: rotate(45deg);
+  box-shadow: 0 0 8px rgba(255, 212, 82, 0.85);
+  display: none;
 }
 
 .target-marker-box--walker.is-stomp {
-  border-color: #ffcf56;
-  box-shadow: 0 0 16px rgba(255, 186, 59, 0.9);
+  color: #ffcf56;
+  filter: drop-shadow(0 0 8px rgba(255, 186, 59, 0.85));
+}
+
+.target-marker-box.is-locked {
+  color: #ffd966;
+  filter: drop-shadow(0 0 8px rgba(255, 206, 72, 0.8));
+  animation: target-lock-pulse 640ms ease-in-out infinite;
+}
+
+.target-marker-box.is-locked .tm-lock {
+  display: block;
 }
 
 .target-marker-dist {
@@ -683,7 +875,7 @@ body,
 }
 
 .target-marker-box--walker + .target-marker-dist {
-  top: 21px;
+  top: 22px;
   color: #ffd3a6;
 }
 

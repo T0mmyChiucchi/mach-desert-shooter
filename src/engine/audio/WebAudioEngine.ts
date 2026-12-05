@@ -1,6 +1,7 @@
 import type { Simulation } from '../../application/Simulation.ts';
 import { EnemyBehavior, GameState } from '../../domain/entities/Faction.ts';
 import { HOVER_SHIP_CONFIG } from '../../domain/entities/HoverShip.ts';
+import { WeaponMode } from '../../domain/entities/WeaponLoadout.ts';
 import { clamp, lerp, smoothstep } from '../../domain/math/Vec3.ts';
 import {
   buildNoiseBuffer,
@@ -14,6 +15,12 @@ import {
   playWalkerStomp,
   playWaveCleared,
 } from './CombatAudioEffects.ts';
+import {
+  playMissileImpact,
+  playMissileLaunch,
+  playMissileLockTone,
+  playWeaponSwitchClick,
+} from './MissileAudioEffects.ts';
 
 /**
  * Procedural Web Audio synthesizer unlocked on the first user pointer/key gesture.
@@ -47,40 +54,47 @@ export class WebAudioEngine {
     window.addEventListener('pointerdown', this.onFirstGestureBound, { passive: true });
     window.addEventListener('keydown', this.onFirstGestureBound, { passive: true });
 
-    this.unsubscribes.push(
-      sim.eventBus.on('WeaponFired', (ev) => {
-        if (ev.isPlayer && this.isReady()) {
-          playLaserZap(this.ctx!, this.masterGain!);
-        }
-      }),
-    );
+    this.bindSimulationEvents(sim);
+  }
 
+  private bindSimulationEvents(sim: Simulation): void {
+    const bus = sim.eventBus;
     this.unsubscribes.push(
-      sim.eventBus.on('MachBarrierBroken', (ev) => {
+      bus.on('WeaponFired', (ev) => {
+        if (ev.isPlayer && this.isReady()) playLaserZap(this.ctx!, this.masterGain!);
+      }),
+      bus.on('WeaponSwitched', (ev) => {
         if (this.isReady()) {
-          playSonicBoom(this.ctx!, this.masterGain!, this.noiseBuffer, ev.tier);
+          playWeaponSwitchClick(
+            this.ctx!,
+            this.masterGain!,
+            ev.activeWeapon === WeaponMode.HomingMissile,
+          );
         }
       }),
-    );
-
-    this.unsubscribes.push(
-      sim.eventBus.on('DriftBurnout', () => {
+      bus.on('MissileLocked', () => {
+        if (this.isReady()) playMissileLockTone(this.ctx!, this.masterGain!);
+      }),
+      bus.on('MissileFired', () => {
+        if (this.isReady()) playMissileLaunch(this.ctx!, this.masterGain!, this.noiseBuffer);
+      }),
+      bus.on('MissileDirectHit', (ev) => {
+        if (this.isReady()) {
+          playMissileImpact(this.ctx!, this.masterGain!, this.noiseBuffer, ev.isCritical);
+        }
+      }),
+      bus.on('MachBarrierBroken', (ev) => {
+        if (this.isReady()) playSonicBoom(this.ctx!, this.masterGain!, this.noiseBuffer, ev.tier);
+      }),
+      bus.on('DriftBurnout', () => {
         if (this.isReady() && this.noiseBuffer !== null) {
           playBurnoutWhoosh(this.ctx!, this.masterGain!, this.noiseBuffer);
         }
       }),
-    );
-
-    this.unsubscribes.push(
-      sim.eventBus.on('EnemyDamaged', (ev) => {
-        if (ev.isCritical && this.isReady()) {
-          playCriticalHit(this.ctx!, this.masterGain!);
-        }
+      bus.on('EnemyDamaged', (ev) => {
+        if (ev.isCritical && this.isReady()) playCriticalHit(this.ctx!, this.masterGain!);
       }),
-    );
-
-    this.unsubscribes.push(
-      sim.eventBus.on('EnemyDestroyed', (ev) => {
+      bus.on('EnemyDestroyed', (ev) => {
         if (this.isReady() && this.noiseBuffer !== null) {
           if (ev.behavior === EnemyBehavior.GiantWalker) {
             playWalkerExplosion(this.ctx!, this.masterGain!, this.noiseBuffer);
@@ -89,34 +103,16 @@ export class WebAudioEngine {
           }
         }
       }),
-    );
-
-    this.unsubscribes.push(
-      sim.eventBus.on('WalkerStompTriggered', (ev) => {
+      bus.on('WalkerStompTriggered', (ev) => {
         if (this.isReady() && this.noiseBuffer !== null) {
-          playWalkerStomp(
-            this.ctx!,
-            this.masterGain!,
-            this.noiseBuffer,
-            ev.distanceToPlayer,
-          );
+          playWalkerStomp(this.ctx!, this.masterGain!, this.noiseBuffer, ev.distanceToPlayer);
         }
       }),
-    );
-
-    this.unsubscribes.push(
-      sim.eventBus.on('WaveCleared', () => {
-        if (this.isReady()) {
-          playWaveCleared(this.ctx!, this.masterGain!);
-        }
+      bus.on('WaveCleared', () => {
+        if (this.isReady()) playWaveCleared(this.ctx!, this.masterGain!);
       }),
-    );
-
-    this.unsubscribes.push(
-      sim.eventBus.on('PlayerDamaged', () => {
-        if (this.isReady()) {
-          playShieldHit(this.ctx!, this.masterGain!);
-        }
+      bus.on('PlayerDamaged', () => {
+        if (this.isReady()) playShieldHit(this.ctx!, this.masterGain!);
       }),
     );
   }

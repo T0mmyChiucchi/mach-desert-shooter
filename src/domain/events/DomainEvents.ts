@@ -1,4 +1,5 @@
 import type { EnemyBehavior, Faction, GameState } from '../entities/Faction.ts';
+import type { WeaponMode } from '../entities/WeaponLoadout.ts';
 
 export type MachTier = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 export type MachBreakTier = 1 | 2 | 3 | 4 | 5 | 6;
@@ -9,6 +10,8 @@ export type CombatCalloutKind =
   | 'WALKER DOWN'
   | 'HARD KILL'
   | 'HIGH-SPEED INTERCEPT'
+  | 'MISSILE LOCK'
+  | 'DIRECT HIT'
   | 'WAVE CLEARED';
 
 export type DomainEvent =
@@ -88,6 +91,30 @@ export type DomainEvent =
   | {
       readonly type: 'WeaponFired';
       readonly isPlayer: boolean;
+    }
+  | {
+      readonly type: 'WeaponSwitched';
+      readonly activeWeapon: WeaponMode;
+    }
+  | {
+      readonly type: 'MissileLocked';
+      readonly enemyId: number;
+      readonly behavior: EnemyBehavior;
+      readonly distanceMeters: number;
+    }
+  | {
+      readonly type: 'MissileFired';
+      readonly chargesRemaining: number;
+      readonly hasLock: boolean;
+    }
+  | {
+      readonly type: 'MissileDirectHit';
+      readonly behavior: EnemyBehavior;
+      readonly damage: number;
+      readonly isCritical: boolean;
+      readonly x: number;
+      readonly y: number;
+      readonly z: number;
     }
   | {
       readonly type: 'GameStateChanged';

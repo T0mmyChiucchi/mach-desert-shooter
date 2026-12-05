@@ -44,6 +44,7 @@ export class TargetProjector {
         screenY: 0,
         distanceMeters: 0,
         isStompActive: false,
+        isLocked: false,
       });
     }
   }
@@ -56,6 +57,7 @@ export class TargetProjector {
     viewportHeight: number,
     isPlaying: boolean,
     presenter: ITargetBracketPresenter,
+    lockedEnemyId: number | null = null,
   ): void {
     if (!isPlaying || viewportWidth <= 1 || viewportHeight <= 1) {
       this.pointer.visible = false;
@@ -66,20 +68,23 @@ export class TargetProjector {
     camera.updateMatrixWorld();
 
     let onScreenCount = 0;
-    let activeTotal = 0;
-    let bestOffscreenScore = Number.POSITIVE_INFINITY;
-    let bestOffscreenDirX = 0;
-    let bestOffscreenDirY = 1;
-    let bestOffscreenDist = 0;
-    let bestOffscreenWalker = false;
+    let hasOffscreenWalker = false;
+    let bestWalkerDist = Number.POSITIVE_INFINITY;
+    let walkerDirX = 0;
+    let walkerDirY = 1;
 
-    for (let i = 0; i < enemies.length && onScreenCount < MAX_PROJECTED_TARGETS; i++) {
+    let hasOffscreenAny = false;
+    let bestAnyDist = Number.POSITIVE_INFINITY;
+    let anyDirX = 0;
+    let anyDirY = 1;
+    let anyIsWalker = false;
+
+    for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
       if (!e.active) continue;
-      activeTotal++;
 
-      const yOffset =
-        e.behavior === EnemyBehavior.GiantWalker ? WALKER_CONFIG.bellyCoreOffsetY : 0;
+      const isWalker = e.behavior === EnemyBehavior.GiantWalker;
+      const yOffset = isWalker ? WALKER_CONFIG.bellyCoreOffsetY : 0;
       const dist = Math.hypot(
         e.position.x - shipPos.x,
         e.position.y - shipPos.y,
@@ -93,60 +98,93 @@ export class TargetProjector {
       if (inFront) {
         SCRATCH_NDC.copy(SCRATCH_WORLD).project(camera);
         if (Math.abs(SCRATCH_NDC.x) <= 0.94 && Math.abs(SCRATCH_NDC.y) <= 0.92) {
-          const slot = this.markers[onScreenCount++];
-          slot.kind = KIND_BY_BEHAVIOR[e.behavior];
-          slot.screenX = (SCRATCH_NDC.x * 0.5 + 0.5) * viewportWidth;
-          slot.screenY = (-SCRATCH_NDC.y * 0.5 + 0.5) * viewportHeight;
-          slot.distanceMeters = dist;
-          slot.isStompActive =
-            e.behavior === EnemyBehavior.GiantWalker && e.stompWindup > 0;
+          if (onScreenCount < MAX_PROJECTED_TARGETS) {
+            const slot = this.markers[onScreenCount++];
+            slot.kind = KIND_BY_BEHAVIOR[e.behavior];
+            slot.screenX = (SCRATCH_NDC.x * 0.5 + 0.5) * viewportWidth;
+            slot.screenY = (-SCRATCH_NDC.y * 0.5 + 0.5) * viewportHeight;
+            slot.distanceMeters = dist;
+            slot.isStompActive = isWalker && e.stompWindup > 0;
+            slot.isLocked = lockedEnemyId !== null && e.id === lockedEnemyId;
+          }
           continue;
         }
       }
 
-      // Prioritize Giant Walkers slightly in off-screen tracking, otherwise closest target
-      const priorityScore = e.behavior === EnemyBehavior.GiantWalker ? dist * 0.65 : dist;
-      if (priorityScore < bestOffscreenScore) {
-        bestOffscreenScore = priorityScore;
-        bestOffscreenDist = dist;
-        bestOffscreenWalker = e.behavior === EnemyBehavior.GiantWalker;
+      let dirX = SCRATCH_VIEW.x;
+      let dirY = -SCRATCH_VIEW.y;
+      const len = Math.hypot(dirX, dirY);
+      if (len > 1e-4) {
+        dirX /= len;
+        dirY /= len;
+      } else {
+        dirX = 0;
+        dirY = 1;
+      }
 
-        let dirX = SCRATCH_VIEW.x;
-        let dirY = -SCRATCH_VIEW.y;
-        const len = Math.hypot(dirX, dirY);
-        if (len > 1e-4) {
-          dirX /= len;
-          dirY /= len;
-        } else {
-          dirX = 0;
-          dirY = 1;
-        }
-        bestOffscreenDirX = dirX;
-        bestOffscreenDirY = dirY;
+      if (isWalker && dist < bestWalkerDist) {
+        hasOffscreenWalker = true;
+        bestWalkerDist = dist;
+        walkerDirX = dirX;
+        walkerDirY = dirY;
+      }
+
+      if (dist < bestAnyDist) {
+        hasOffscreenAny = true;
+        bestAnyDist = dist;
+        anyDirX = dirX;
+        anyDirY = dirY;
+        anyIsWalker = isWalker;
       }
     }
 
-    if (onScreenCount === 0 && activeTotal > 0) {
-      const halfW = viewportWidth * 0.5;
-      const halfH = viewportHeight * 0.5;
-      const maxRx = Math.max(40, halfW - 44);
-      const maxRy = Math.max(40, halfH - 58);
-
-      // Ray-to-rounded-box perimeter clamp keeping chevron comfortably inside safe viewport
-      const tx = Math.abs(bestOffscreenDirX) > 1e-4 ? maxRx / Math.abs(bestOffscreenDirX) : 1e6;
-      const ty = Math.abs(bestOffscreenDirY) > 1e-4 ? maxRy / Math.abs(bestOffscreenDirY) : 1e6;
-      const t = Math.min(tx, ty);
-
-      this.pointer.visible = true;
-      this.pointer.screenX = clamp(halfW + bestOffscreenDirX * t, 44, viewportWidth - 44);
-      this.pointer.screenY = clamp(halfH + bestOffscreenDirY * t, 68, viewportHeight - 52);
-      this.pointer.angleRad = Math.atan2(bestOffscreenDirY, bestOffscreenDirX);
-      this.pointer.distanceMeters = bestOffscreenDist;
-      this.pointer.isWalker = bestOffscreenWalker;
+    if (hasOffscreenWalker) {
+      this.placeEdgePointer(
+        walkerDirX,
+        walkerDirY,
+        bestWalkerDist,
+        true,
+        viewportWidth,
+        viewportHeight,
+      );
+    } else if (onScreenCount === 0 && hasOffscreenAny) {
+      this.placeEdgePointer(
+        anyDirX,
+        anyDirY,
+        bestAnyDist,
+        anyIsWalker,
+        viewportWidth,
+        viewportHeight,
+      );
     } else {
       this.pointer.visible = false;
     }
 
     presenter.renderTargets(this.markers, onScreenCount, this.pointer, true);
+  }
+
+  private placeEdgePointer(
+    dirX: number,
+    dirY: number,
+    distanceMeters: number,
+    isWalker: boolean,
+    viewportWidth: number,
+    viewportHeight: number,
+  ): void {
+    const halfW = viewportWidth * 0.5;
+    const halfH = viewportHeight * 0.5;
+    const maxRx = Math.max(40, halfW - 44);
+    const maxRy = Math.max(40, halfH - 58);
+
+    const tx = Math.abs(dirX) > 1e-4 ? maxRx / Math.abs(dirX) : 1e6;
+    const ty = Math.abs(dirY) > 1e-4 ? maxRy / Math.abs(dirY) : 1e6;
+    const t = Math.min(tx, ty);
+
+    this.pointer.visible = true;
+    this.pointer.screenX = clamp(halfW + dirX * t, 44, viewportWidth - 44);
+    this.pointer.screenY = clamp(halfH + dirY * t, 68, viewportHeight - 52);
+    this.pointer.angleRad = Math.atan2(dirY, dirX);
+    this.pointer.distanceMeters = distanceMeters;
+    this.pointer.isWalker = isWalker;
   }
 }

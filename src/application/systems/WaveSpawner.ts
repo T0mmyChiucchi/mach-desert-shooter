@@ -179,6 +179,7 @@ function spawnWaveUnit(
   if (slot === null) return;
 
   const groundY = terrain.getHeight(localX + originX, localZ + originZ);
+  slot.generation += 1;
   slot.faction = Faction.Raider;
   slot.behavior = behavior;
   slot.waveId = wave;

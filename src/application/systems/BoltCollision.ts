@@ -1,8 +1,14 @@
 import { WALKER_CONFIG, type EnemyUnit } from '../../domain/entities/EnemyUnit.ts';
 import { EnemyBehavior } from '../../domain/entities/Faction.ts';
 import type { Projectile } from '../../domain/entities/Projectile.ts';
-import { copyVec3 } from '../../domain/math/Vec3.ts';
+import { copyVec3, type Vec3 } from '../../domain/math/Vec3.ts';
 import { segmentSphereIntersect } from '../../domain/physics/CollisionMath.ts';
+
+export interface SweptProjectile {
+  readonly prevPosition: Vec3;
+  readonly position: Vec3;
+  readonly radius: number;
+}
 
 export function advanceBolt(bolt: Projectile, dt: number): boolean {
   if (!bolt.active) return false;
@@ -22,7 +28,7 @@ export function advanceBolt(bolt: Projectile, dt: number): boolean {
  * Tests swept projectile segment against enemy hit volumes.
  * Returns 0 = miss, 1 = normal hit, 2 = critical Giant Walker belly-core hit.
  */
-export function testBoltEnemyHit(bolt: Projectile, enemy: EnemyUnit): 0 | 1 | 2 {
+export function testBoltEnemyHit(bolt: SweptProjectile, enemy: EnemyUnit): 0 | 1 | 2 {
   if (enemy.behavior === EnemyBehavior.GiantWalker) {
     if (
       segmentSphereIntersect(

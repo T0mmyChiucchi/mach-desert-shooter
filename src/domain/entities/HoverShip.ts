@@ -1,6 +1,7 @@
 import type { MachTier } from '../events/DomainEvents.ts';
 import { createVec3, setVec3, type MutableVec3 } from '../math/Vec3.ts';
 import { Faction } from './Faction.ts';
+import { WEAPON_LOADOUT_CONFIG, WeaponMode } from './WeaponLoadout.ts';
 
 export const HOVER_SHIP_CONFIG = {
   cruiseSpeed: 185,
@@ -62,6 +63,14 @@ export interface HoverShip {
   isBoosting: boolean;
   machBroken: boolean;
   fireCooldown: number;
+  activeWeapon: WeaponMode;
+  missileCharges: number;
+  readonly maxMissileCharges: number;
+  missileRechargeProgress: number;
+  missileCooldown: number;
+  missileCardFlash: number;
+  lockedEnemyId: number | null;
+  isMissileLocked: boolean;
   invulnTimer: number;
   spireGrazeCooldown: number;
 }
@@ -123,6 +132,14 @@ export function createHoverShip(groundY: number): MutableHoverShip {
     isBoosting: false,
     machBroken: false,
     fireCooldown: 0,
+    activeWeapon: WeaponMode.KineticCannon,
+    missileCharges: WEAPON_LOADOUT_CONFIG.maxMissileCharges,
+    maxMissileCharges: WEAPON_LOADOUT_CONFIG.maxMissileCharges,
+    missileRechargeProgress: 0,
+    missileCooldown: 0,
+    missileCardFlash: 0,
+    lockedEnemyId: null,
+    isMissileLocked: false,
     invulnTimer: 0,
     spireGrazeCooldown: 0,
   };
@@ -160,6 +177,13 @@ export function resetHoverShip(ship: MutableHoverShip, groundY: number): void {
   ship.isBoosting = false;
   ship.machBroken = false;
   ship.fireCooldown = 0;
+  ship.activeWeapon = WeaponMode.KineticCannon;
+  ship.missileCharges = WEAPON_LOADOUT_CONFIG.maxMissileCharges;
+  ship.missileRechargeProgress = 0;
+  ship.missileCooldown = 0;
+  ship.missileCardFlash = 0;
+  ship.lockedEnemyId = null;
+  ship.isMissileLocked = false;
   ship.invulnTimer = 0;
   ship.spireGrazeCooldown = 0;
 }

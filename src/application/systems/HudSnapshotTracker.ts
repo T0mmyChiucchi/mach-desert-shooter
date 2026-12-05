@@ -29,8 +29,10 @@ interface QueuedCallout {
 const PRIORITY_BY_KIND: Record<CombatCalloutKind, number> = {
   'WALKER DOWN': 1,
   'WAVE CLEARED': 1,
+  'DIRECT HIT': 2,
   'HIGH-SPEED INTERCEPT': 2,
   'HARD KILL': 2,
+  'MISSILE LOCK': 3,
   'FIGHTER DOWN': 3,
   'CRAWLER DOWN': 3,
 };
@@ -38,8 +40,10 @@ const PRIORITY_BY_KIND: Record<CombatCalloutKind, number> = {
 const DURATION_BY_KIND: Record<CombatCalloutKind, number> = {
   'WALKER DOWN': 1.45,
   'WAVE CLEARED': 1.55,
+  'DIRECT HIT': 1.05,
   'HIGH-SPEED INTERCEPT': 1.15,
   'HARD KILL': 1.05,
+  'MISSILE LOCK': 0.85,
   'FIGHTER DOWN': 0.9,
   'CRAWLER DOWN': 0.9,
 };
@@ -71,6 +75,7 @@ export class HudSnapshotTracker {
   private activeCalloutTimer = 0;
   private calloutSeq = 0;
   private interceptCalloutCooldown = 0;
+  private lastMissileCharges = -1;
   private dirtyImmediate = true;
 
   constructor(eventBus: EventBus) {
@@ -116,6 +121,12 @@ export class HudSnapshotTracker {
     eventBus.on('EnemyDestroyed', () => {
       this.dirtyImmediate = true;
     });
+    eventBus.on('WeaponSwitched', () => {
+      this.dirtyImmediate = true;
+    });
+    eventBus.on('MissileFired', () => {
+      this.dirtyImmediate = true;
+    });
     eventBus.on('GameStateChanged', () => {
       this.dirtyImmediate = true;
     });
@@ -133,6 +144,7 @@ export class HudSnapshotTracker {
     this.activeCalloutTimer = 0;
     this.calloutSeq = 0;
     this.interceptCalloutCooldown = 0;
+    this.lastMissileCharges = -1;
     for (let i = 0; i < this.calloutQueue.length; i++) {
       this.calloutQueue[i].active = false;
     }
@@ -156,6 +168,11 @@ export class HudSnapshotTracker {
     this.interceptCalloutCooldown = Math.max(0, this.interceptCalloutCooldown - dt);
 
     this.stepCalloutQueue(dt);
+
+    if (ship.missileCharges !== this.lastMissileCharges) {
+      this.lastMissileCharges = ship.missileCharges;
+      this.dirtyImmediate = true;
+    }
 
     this.accumulator += dt;
     if (!this.dirtyImmediate && this.accumulator < HUD_UPDATE_INTERVAL) {
@@ -184,6 +201,13 @@ export class HudSnapshotTracker {
     s.isAirborne = ship.isAirborne;
     s.weaponReady = ship.fireCooldown <= 0.01;
     s.weaponCooldownRatio = clamp(ship.fireCooldown / 0.11, 0, 1);
+    s.activeWeapon = ship.activeWeapon;
+    s.missileCharges = ship.missileCharges;
+    s.maxMissileCharges = ship.maxMissileCharges;
+    s.missileRechargeProgress = ship.missileRechargeProgress;
+    s.missileCardFlash = ship.missileCardFlash;
+    s.lockedEnemyId = ship.lockedEnemyId;
+    s.isMissileLocked = ship.isMissileLocked;
     s.shield = ship.shield;
     s.maxShield = ship.maxShield;
     s.score = player.score;

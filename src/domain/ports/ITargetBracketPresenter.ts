@@ -6,6 +6,7 @@ export interface ProjectedTargetDatum {
   screenY: number;
   distanceMeters: number;
   isStompActive: boolean;
+  isLocked: boolean;
 }
 
 export interface OffscreenPointerDatum {

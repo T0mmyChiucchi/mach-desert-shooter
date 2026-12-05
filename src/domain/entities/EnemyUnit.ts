@@ -43,6 +43,7 @@ export interface EnemyUnit {
   stompWindup: number;
   stompMaxWindup: number;
   coreHitFlash: number;
+  generation: number;
 }
 
 export function createEnemySlot(id: number): EnemyUnit {
@@ -76,5 +77,6 @@ export function createEnemySlot(id: number): EnemyUnit {
     stompWindup: 0,
     stompMaxWindup: WALKER_CONFIG.stompWindupDuration,
     coreHitFlash: 0,
+    generation: 0,
   };
 }

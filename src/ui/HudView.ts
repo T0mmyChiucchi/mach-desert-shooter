@@ -8,16 +8,14 @@ import {
   createHudCalloutEl,
   createScorePill,
   createThreatBanner,
-  createTwinCannonSvg,
 } from './HudIcons.ts';
-
-const HEAT_PIP_COUNT = 6;
+import { WeaponDockWidget } from './WeaponDockWidget.ts';
 
 /**
  * Minimalist diegetic cockpit HUD:
- * - Top-center frosted WAVE pill with color-coded Fighter / Crawler / Walker counts
+ * - Top-center frosted WAVE pill with circular-badged Fighter / Crawler / Walker counts
  * - Amber STOMP warning triangle + live countdown & distance directly beneath
- * - Compact bottom-left square twin-cannon weapon badge, segmented boost pips, and slim readout
+ * - Bottom-left WeaponDockWidget (4 cyan missile charge pips + dual-state weapon card + micro telemetry)
  * - Non-overlapping priority-queued centered callouts + subtle speed-warp/damage flashes
  */
 export class HudView {
@@ -33,13 +31,9 @@ export class HudView {
   private readonly threatTextEl: HTMLSpanElement;
   private readonly scoreValEl: HTMLSpanElement;
   private readonly pauseBtn: HTMLButtonElement;
+  private readonly onPauseClickBound: () => void;
 
-  private readonly weaponBadgeEl: HTMLDivElement;
-  private readonly heatPips: HTMLSpanElement[] = [];
-  private readonly shieldFillEl: HTMLDivElement;
-  private readonly shieldTextEl: HTMLSpanElement;
-  private readonly speedReadoutEl: HTMLSpanElement;
-
+  private readonly weaponDock: WeaponDockWidget;
   private readonly reticleEl: HTMLDivElement;
   private readonly machCalloutEl: HTMLDivElement;
   private readonly combatCalloutEl: HTMLDivElement;
@@ -55,7 +49,11 @@ export class HudView {
   private lastCalloutSeq = 0;
   private lastCalloutVisible = false;
 
-  constructor(parent: HTMLElement, onPauseClick: () => void) {
+  constructor(
+    parent: HTMLElement,
+    onPauseClick: () => void,
+    onSwitchWeapon: () => void,
+  ) {
     this.speedWarpEl = createFlashOverlay(parent, 'speed-warp');
     this.damageFlashEl = createFlashOverlay(parent, 'damage');
     this.machFlashEl = createFlashOverlay(parent, 'mach');
@@ -63,7 +61,6 @@ export class HudView {
     this.root = document.createElement('div');
     this.root.className = 'hud-layer is-hidden';
 
-    // Top row: invisible left spacer, centered frosted WAVE pill, top-right score + pause
     const top = document.createElement('div');
     top.className = 'hud-top-minimal';
 
@@ -116,59 +113,16 @@ export class HudView {
     this.pauseBtn.className = 'hud-pause-btn';
     this.pauseBtn.setAttribute('aria-label', 'Pause game');
     this.pauseBtn.textContent = '||';
-    this.pauseBtn.addEventListener('click', onPauseClick);
+    this.onPauseClickBound = onPauseClick;
+    this.pauseBtn.addEventListener('click', this.onPauseClickBound);
 
     topRight.append(score.pill, this.pauseBtn);
     top.append(waveStack, topRight);
 
-    // Center reticle & stacked non-overlapping callout layers
     this.reticleEl = createHudCalloutEl('hud-reticle', '');
     this.machCalloutEl = createHudCalloutEl('hud-mach-callout', 'MACH 1');
     this.combatCalloutEl = createHudCalloutEl('hud-combat-callout', '');
     this.burnoutCalloutEl = createHudCalloutEl('hud-burnout-callout', 'BURNOUT');
-
-    // Compact bottom-left weapon & boost badge + subtle shield/speed micro-readout
-    const weaponDock = document.createElement('div');
-    weaponDock.className = 'hud-weapon-dock';
-
-    const weaponCol = document.createElement('div');
-    weaponCol.className = 'hud-weapon-col';
-
-    const pipsRow = document.createElement('div');
-    pipsRow.className = 'weapon-heat-pips';
-    for (let i = 0; i < HEAT_PIP_COUNT; i++) {
-      const pip = document.createElement('span');
-      pip.className = 'weapon-pip';
-      pipsRow.appendChild(pip);
-      this.heatPips.push(pip);
-    }
-
-    this.weaponBadgeEl = document.createElement('div');
-    this.weaponBadgeEl.className = 'weapon-badge is-ready';
-    this.weaponBadgeEl.appendChild(createTwinCannonSvg());
-    weaponCol.append(pipsRow, this.weaponBadgeEl);
-
-    const microStats = document.createElement('div');
-    microStats.className = 'hud-micro-stats';
-
-    const shieldRow = document.createElement('div');
-    shieldRow.className = 'hud-micro-shield-row';
-    const shieldTrack = document.createElement('div');
-    shieldTrack.className = 'hud-micro-shield-track';
-    this.shieldFillEl = document.createElement('div');
-    this.shieldFillEl.className = 'hud-micro-shield-fill';
-    shieldTrack.appendChild(this.shieldFillEl);
-    this.shieldTextEl = document.createElement('span');
-    this.shieldTextEl.className = 'hud-micro-shield-pct hud-value-mono';
-    this.shieldTextEl.textContent = '100%';
-    shieldRow.append(shieldTrack, this.shieldTextEl);
-
-    this.speedReadoutEl = document.createElement('div');
-    this.speedReadoutEl.className = 'hud-micro-speed hud-value-mono';
-    this.speedReadoutEl.textContent = '0 M/S';
-
-    microStats.append(shieldRow, this.speedReadoutEl);
-    weaponDock.append(weaponCol, microStats);
 
     this.root.append(
       top,
@@ -176,8 +130,8 @@ export class HudView {
       this.machCalloutEl,
       this.combatCalloutEl,
       this.burnoutCalloutEl,
-      weaponDock,
     );
+    this.weaponDock = new WeaponDockWidget(this.root, onSwitchWeapon);
     parent.appendChild(this.root);
   }
 
@@ -205,7 +159,6 @@ export class HudView {
       return;
     }
 
-    // Top-center WAVE pill
     this.waveNumEl.textContent = `WAVE ${snapshot.waveNumber}`;
     this.fighterCountEl.textContent = `${snapshot.fightersRemaining}`;
     this.crawlerCountEl.textContent = `${snapshot.crawlersRemaining}`;
@@ -214,7 +167,6 @@ export class HudView {
     this.crawlerChipEl.classList.toggle('is-zero', snapshot.crawlersRemaining === 0);
     this.walkerChipEl.classList.toggle('is-zero', snapshot.walkersRemaining === 0);
 
-    // Threat warning triangle
     const warnActive = snapshot.activeWarningType === 'STOMP';
     this.threatBannerEl.classList.toggle('is-hidden', !warnActive);
     if (warnActive) {
@@ -226,39 +178,11 @@ export class HudView {
     }
 
     this.scoreValEl.textContent = `${snapshot.score}`;
-
-    // Bottom-left weapon badge & segmented energy/heat pips
-    this.weaponBadgeEl.classList.toggle('is-ready', snapshot.weaponReady);
-    this.weaponBadgeEl.classList.toggle('is-firing', !snapshot.weaponReady);
-
-    const activePips = Math.round(
-      Math.max(0, Math.min(1, 1 - snapshot.boostHeat)) * HEAT_PIP_COUNT,
-    );
-    for (let i = 0; i < this.heatPips.length; i++) {
-      const pip = this.heatPips[i];
-      pip.classList.toggle('is-lit', i < activePips);
-      pip.classList.toggle('is-boosting', snapshot.isBoosting && i < activePips);
-      pip.classList.toggle('is-overheat', snapshot.boostOverheated);
-    }
-
-    const shieldRatio = Math.max(0, Math.min(1, snapshot.shield / snapshot.maxShield));
-    this.shieldTextEl.textContent = `${Math.round(shieldRatio * 100)}%`;
-    this.shieldFillEl.style.transform = `scaleX(${shieldRatio.toFixed(3)})`;
-    this.shieldFillEl.classList.toggle('is-low', shieldRatio <= 0.3);
-
-    const speedRounded = Math.round(snapshot.speedMps);
-    this.speedReadoutEl.textContent =
-      snapshot.machNumber >= 0.85
-        ? `${speedRounded} M/S · M${snapshot.machNumber.toFixed(1)}`
-        : `${speedRounded} M/S`;
+    this.weaponDock.render(snapshot);
 
     const isSupersonic = snapshot.machTier >= 1;
-    const isHyper = snapshot.machTier >= 2 && snapshot.machTier <= 3;
-    const isSolar = snapshot.machTier >= 4;
-    this.speedReadoutEl.classList.toggle('is-supersonic', isSupersonic && !isHyper && !isSolar);
-    this.speedReadoutEl.classList.toggle('is-hyper', isHyper);
-    this.speedReadoutEl.classList.toggle('is-solar', isSolar);
     this.reticleEl.classList.toggle('is-mach', isSupersonic || snapshot.machFlash > 0.1);
+    this.reticleEl.classList.toggle('is-locked', snapshot.isMissileLocked);
 
     this.machFlashEl.classList.toggle(
       'is-hyper',
@@ -291,7 +215,6 @@ export class HudView {
       this.machCalloutEl.classList.add('is-active');
     }
 
-    // Combat callout queue display
     const hasCallout = snapshot.calloutText.length > 0 && snapshot.calloutKind !== null;
     if (hasCallout && snapshot.calloutSeq !== this.lastCalloutSeq) {
       this.lastCalloutSeq = snapshot.calloutSeq;
@@ -323,6 +246,8 @@ export class HudView {
   }
 
   public dispose(): void {
+    this.pauseBtn.removeEventListener('click', this.onPauseClickBound);
+    this.weaponDock.dispose();
     this.speedWarpEl.remove();
     this.damageFlashEl.remove();
     this.machFlashEl.remove();
@@ -339,5 +264,7 @@ export class HudView {
       kind === 'HIGH-SPEED INTERCEPT',
     );
     this.combatCalloutEl.classList.toggle('is-wave', kind === 'WAVE CLEARED');
+    this.combatCalloutEl.classList.toggle('is-lock', kind === 'MISSILE LOCK');
+    this.combatCalloutEl.classList.toggle('is-direct-hit', kind === 'DIRECT HIT');
   }
 }

@@ -2,6 +2,7 @@ import type { EnemyUnit } from '../../domain/entities/EnemyUnit.ts';
 import type { HoverShip } from '../../domain/entities/HoverShip.ts';
 import type { Particle } from '../../domain/entities/Particle.ts';
 import type { Projectile } from '../../domain/entities/Projectile.ts';
+import type { HomingMissile } from '../../domain/entities/WeaponLoadout.ts';
 import type { EventBus } from '../events/EventBus.ts';
 import type { FixedPool } from '../pools/FixedPool.ts';
 
@@ -41,6 +42,7 @@ export class FloatingOrigin {
     enemies: FixedPool<EnemyUnit>,
     playerBolts: FixedPool<Projectile>,
     enemyBolts: FixedPool<Projectile>,
+    playerMissiles: FixedPool<HomingMissile>,
     particles: FixedPool<Particle>,
   ): boolean {
     const absX = Math.abs(ship.position.x);
@@ -64,6 +66,7 @@ export class FloatingOrigin {
     shiftPool(enemies.items, dx, dz, true);
     shiftPool(playerBolts.items, dx, dz, true);
     shiftPool(enemyBolts.items, dx, dz, true);
+    shiftPool(playerMissiles.items, dx, dz, true);
     shiftPool(particles.items, dx, dz, false);
 
     this.eventBus.emit({
