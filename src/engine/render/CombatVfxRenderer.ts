@@ -8,6 +8,7 @@ import {
   buildAirInterceptorGeometry,
   buildGroundCrawlerGeometry,
 } from './CombatMeshBuilders.ts';
+import { FighterTrailLayer } from './FighterTrailLayer.ts';
 import { MissileVfxLayer } from './MissileVfxLayer.ts';
 
 const SCRATCH_DUMMY = new THREE.Object3D();
@@ -22,6 +23,7 @@ export class CombatVfxRenderer {
   private readonly playerBoltsCoreMesh: THREE.InstancedMesh;
   private readonly playerBoltsGlowMesh: THREE.InstancedMesh;
   private readonly missilesLayer: MissileVfxLayer;
+  private readonly fighterTrails: FighterTrailLayer;
   private readonly enemyBoltsMesh: THREE.InstancedMesh;
   private readonly airEnemyMesh: THREE.InstancedMesh;
   private readonly groundEnemyMesh: THREE.InstancedMesh;
@@ -94,6 +96,7 @@ export class CombatVfxRenderer {
       scene,
     );
     this.missilesLayer = new MissileVfxLayer(scene, maxPlayerMissiles);
+    this.fighterTrails = new FighterTrailLayer(scene, maxEnemies);
     this.enemyBoltsMesh = createDynamicInstanced(
       this.enemyBoltGeo,
       this.enemyBoltMat,
@@ -131,12 +134,22 @@ export class CombatVfxRenderer {
     enemyBolts: readonly Projectile[],
     enemies: readonly EnemyUnit[],
     particles: readonly Particle[],
+    dt = 1 / 60,
   ): void {
     this.syncPlayerTracers(playerBolts);
     this.missilesLayer.sync(playerMissiles);
     this.syncBolts(this.enemyBoltsMesh, enemyBolts);
     this.syncEnemies(enemies);
+    this.fighterTrails.sync(enemies, dt);
     this.syncParticles(particles);
+  }
+
+  public shiftOrigin(dx: number, dz: number): void {
+    this.fighterTrails.shiftOrigin(dx, dz);
+  }
+
+  public reset(): void {
+    this.fighterTrails.reset();
   }
 
   public dispose(): void {
@@ -153,6 +166,7 @@ export class CombatVfxRenderer {
       meshes[i].dispose();
     }
     this.missilesLayer.dispose();
+    this.fighterTrails.dispose();
 
     this.playerBoltCoreGeo.dispose();
     this.playerBoltGlowGeo.dispose();
