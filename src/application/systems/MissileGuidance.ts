@@ -14,11 +14,6 @@ const MISSILE_MIN_TURN_RATE = 2.2;
 const MISSILE_MAX_TURN_RATE = 4.0;
 const MISSILE_ACCEL = 680;
 
-export interface LockCandidate {
-  enemy: EnemyUnit;
-  distanceMeters: number;
-}
-
 export function findForwardLockTarget(
   ship: HoverShip,
   enemies: FixedPool<EnemyUnit>,

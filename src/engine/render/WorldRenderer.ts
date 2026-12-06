@@ -34,11 +34,19 @@ export class WorldRenderer {
   private readonly targetProjector = new TargetProjector();
   private readonly cameraRig = new ChaseCameraRig();
   private readonly unsubscribes: Array<() => void> = [];
+  private readonly onChunkRecycledBound: (
+    slotIdx: number,
+    chunkIx: number,
+    chunkIz: number,
+  ) => void;
 
   private elapsed = 0;
 
   constructor(container: HTMLElement, sim: Simulation) {
     this.container = container;
+    this.onChunkRecycledBound = (slotIdx, chunkIx, chunkIz) => {
+      this.propManager.rebuildChunkSlot(slotIdx, chunkIx, chunkIz, sim.terrain);
+    };
     this.sceneSetup = new DesertSceneSetup(container);
     const maxAnisotropy = Math.min(
       this.sceneSetup.renderer.capabilities.getMaxAnisotropy(),
@@ -135,6 +143,7 @@ export class WorldRenderer {
       sim.eventBus.on('GameStateChanged', (ev) => {
         if (ev.next === GameState.Playing && ev.previous !== GameState.Paused) {
           this.cameraRig.reset();
+          this.shipRenderer.reset();
           this.speedEffects.reset();
           this.smokePlumes.reset();
           this.shockwaveRings.reset();
@@ -145,8 +154,11 @@ export class WorldRenderer {
             sim.floatingOrigin.originZ,
           );
           this.propManager.markDirty();
+        } else if (ev.next === GameState.GameOver) {
+          this.speedEffects.reset();
         } else if (ev.next === GameState.Menu) {
           this.cameraRig.reset();
+          this.shipRenderer.reset();
           this.speedEffects.reset();
           this.smokePlumes.reset();
           this.shockwaveRings.reset();
@@ -164,12 +176,12 @@ export class WorldRenderer {
     targetPresenter?: ITargetBracketPresenter,
   ): void {
     const dt = Math.min(Math.max(rawDt, 0), 0.05);
-    this.elapsed += dt;
-
     const ship = sim.ship;
     const originX = sim.floatingOrigin.originX;
     const originZ = sim.floatingOrigin.originZ;
     const state = sim.stateMachine.getState();
+    const vfxDt = state === GameState.Paused ? 0 : dt;
+    this.elapsed += vfxDt;
 
     this.terrainChunks.sync(
       ship.position.x,
@@ -177,13 +189,11 @@ export class WorldRenderer {
       originX,
       originZ,
       sim.terrain,
-      (slotIdx, chunkIx, chunkIz) => {
-        this.propManager.rebuildChunkSlot(slotIdx, chunkIx, chunkIz, sim.terrain);
-      },
+      this.onChunkRecycledBound,
     );
     this.propManager.flushIfDirty(originX, originZ);
 
-    this.shipRenderer.sync(ship, sim.terrain, originX, originZ, dt, this.elapsed);
+    this.shipRenderer.sync(ship, sim.terrain, originX, originZ, vfxDt, this.elapsed);
     this.walkerRenderer.sync(sim.enemies.items, sim.terrain, originX, originZ, this.elapsed);
     this.combatRenderer.sync(
       sim.playerBolts.items,
@@ -191,9 +201,9 @@ export class WorldRenderer {
       sim.enemyBolts.items,
       sim.enemies.items,
       sim.particles.items,
-      dt,
+      vfxDt,
     );
-    this.smokePlumes.update(dt, sim.terrain, originX, originZ, sim.enemies.items);
+    this.smokePlumes.update(vfxDt, sim.terrain, originX, originZ, sim.enemies.items);
 
     this.cameraRig.update(
       this.sceneSetup.camera,
@@ -202,10 +212,10 @@ export class WorldRenderer {
       sim.terrain,
       originX,
       originZ,
-      dt,
+      vfxDt,
       this.elapsed,
     );
-    this.shockwaveRings.update(ship.position, this.sceneSetup.camera, dt);
+    this.shockwaveRings.update(ship.position, this.sceneSetup.camera, vfxDt);
     if (state === GameState.Playing) {
       this.speedEffects.sync(ship, this.sceneSetup.camera, sim.terrain, originX, originZ, dt);
     }
