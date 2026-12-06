@@ -1181,3 +1181,57 @@ body,
     font-size: 11px;
   }
 }
+
+@media (max-height: 440px) {
+  .hud-layer {
+    padding-top: max(8px, env(safe-area-inset-top));
+  }
+
+  .hud-wave-stack {
+    gap: 4px;
+  }
+
+  .hud-wave-pill {
+    padding: 4px 10px;
+  }
+
+  .hud-threat-banner {
+    flex-direction: row;
+    gap: 6px;
+    padding: 3px 10px;
+  }
+
+  .hud-threat-svg {
+    width: 16px;
+    height: 15px;
+  }
+
+  .hud-threat-text {
+    font-size: 10px;
+  }
+
+  .hud-mach-callout {
+    top: 23.5%;
+    font-size: clamp(15px, 2.8vw, 22px);
+  }
+
+  .hud-combat-callout {
+    top: 31.5%;
+    font-size: clamp(13px, 2.3vw, 18px);
+  }
+
+  .hud-burnout-callout {
+    top: 39%;
+    font-size: clamp(13px, 2.4vw, 18px);
+    padding: 2px 10px;
+  }
+
+  .hud-reticle {
+    width: 36px;
+    height: 36px;
+  }
+
+  .hud-reticle::after {
+    inset: 15px;
+  }
+}

@@ -174,6 +174,17 @@ export class ShipRenderer {
     this.burnoutFlare = 1;
   }
 
+  public reset(): void {
+    this.machPulse = 0;
+    this.burnoutFlare = 0;
+    this.machCone.visible = false;
+    this.machConeMat.opacity = 0;
+    this.silverMat.emissive.setHex(0x000000);
+    this.darkMat.emissive.setHex(0x000000);
+    this.thrusters.reset();
+    this.driftVaporCone.reset();
+  }
+
   public sync(
     ship: HoverShip,
     terrain: TerrainHeightField,

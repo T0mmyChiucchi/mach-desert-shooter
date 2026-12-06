@@ -113,6 +113,10 @@ export class ThrusterBeamRenderer {
     shipGroup.add(this.rightCorePlume);
   }
 
+  public reset(): void {
+    this.boostVisualEnv = 0;
+  }
+
   public sync(
     ship: HoverShip,
     burnoutFlare: number,

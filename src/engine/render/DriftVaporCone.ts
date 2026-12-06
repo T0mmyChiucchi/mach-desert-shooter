@@ -90,6 +90,16 @@ export class DriftVaporCone {
     shipGroup.add(this.mesh);
   }
 
+  public reset(): void {
+    this.intensity = 0;
+    this.burnoutMix = 0;
+    this.cantYaw = 0;
+    this.mesh.visible = false;
+    this.mesh.rotation.y = 0;
+    this.material.uniforms.uOpacity.value = 0;
+    this.material.uniforms.uBurnoutMix.value = 0;
+  }
+
   public sync(
     ship: HoverShip,
     burnoutFlare: number,

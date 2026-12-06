@@ -132,6 +132,7 @@ export class SmokePlumeRenderer {
     originZ: number,
     enemies?: readonly EnemyUnit[],
   ): void {
+    if (dt <= 0) return;
     if (enemies !== undefined) {
       this.emitDamagedWalkerSmoke(dt, enemies);
     }
